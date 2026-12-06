@@ -56,9 +56,13 @@ kotlin {
     }
 
     sourceSets {
-        // Kotlin/JS and Wasm accept only the standard library of the compiler that builds them, so
-        // web apps get the 2.2 one (and need Kotlin 2.2); other platforms keep 2.1.20.
+        // Kotlin/JS and Wasm accept only the standard library of the compiler that builds them.
+        // Compile and test against ours, but publish none: web apps use the one of their own
+        // compiler (Kotlin 2.2 or newer, as web needs the 2.2 language). Other platforms keep 2.1.20.
         webMain.dependencies {
+            compileOnly(kotlin("stdlib", libs.versions.kotlin.get()))
+        }
+        webTest.dependencies {
             implementation(kotlin("stdlib", libs.versions.kotlin.get()))
         }
         commonTest.dependencies {
