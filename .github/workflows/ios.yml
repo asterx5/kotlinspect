@@ -239,8 +239,8 @@ jobs:
           ../../.github/scripts/test-results.sh "2.2.0" core/build/test-results
           exit $status
 
-      # Kotlin/Native compiles against the Apple SDK bindings bundled with each compiler; the library's
-      # (Kotlin 2.2.21) include UIKit members older 2.2 releases lack, so iOS apps need 2.2.20+.
+      # Kotlin/Native compiles against the Apple SDK bindings bundled with each compiler, so iOS
+      # apps need a compiler whose bindings have what the library's (Kotlin 2.2.20) reference.
       - name: Kotlin 2.2.20 app (iOS simulator tests, frameworks)
         working-directory: compat/kotlin-2.2
         run: |
@@ -250,16 +250,19 @@ jobs:
           ../../.github/scripts/test-results.sh "2.2.20" core/build/test-results
           exit $status
 
-      # Informational: records whether an older 2.2 release links the iOS libraries too.
-      - name: Kotlin 2.2.10 on iOS (informational)
+      # Informational: whether older 2.2 releases link the iOS libraries too.
+      - name: Kotlin 2.2.0 and 2.2.10 on iOS (informational)
         working-directory: compat/kotlin-2.2
+        if: always()
         continue-on-error: true
         run: |
-          if ./gradlew -PcompatKotlinVersion=2.2.10 :core:linkDebugTestIosSimulatorArm64 --console=plain > ../../build/compat-2.2.10.log 2>&1; then
-            echo "::notice title=iOS on Kotlin 2.2.10::links"
-          else
-            echo "::notice title=iOS on Kotlin 2.2.10::does not link: $(grep -m1 -E '^e: ' ../../build/compat-2.2.10.log | cut -c1-300)"
-          fi
+          for v in 2.2.10 2.2.0; do
+            if ./gradlew -PcompatKotlinVersion=$v :core:iosSimulatorArm64Test :ui:linkDebugFrameworkIosSimulatorArm64 --console=plain > ../../build/compat-$v.log 2>&1; then
+              echo "::notice title=iOS on Kotlin $v::tests pass and the Compose framework links"
+            else
+              echo "::notice title=iOS on Kotlin $v::fails: $(grep -m1 -E '^e: |FAILED' ../../build/compat-$v.log | cut -c1-300)"
+            fi
+          done
 
       - name: Kotlin 2.1.20 app (Android, desktop)
         working-directory: compat/kotlin-2.1

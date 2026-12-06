@@ -23,19 +23,23 @@ androidx-activity = "1.13.0"
 androidx-appcompat = "1.8.0"
 androidx-core = "1.19.1"
 androidx-espresso = "3.7.0"
-# The sample's Kotlin Multiplatform libraries: the newest whose iOS klibs a Kotlin 2.2 compiler can
-# read (ABI 2.2.0 or older). Newer ones (Ktor 3.4+, Compose 1.11+) are built with Kotlin 2.3+.
+# The sample's Kotlin Multiplatform libraries: the newest whose iOS klibs this compiler can link
+# (built by Kotlin 2.2.20 or older). Newer ones (Ktor 3.3.2+, Compose 1.11+) are built with Kotlin
+# 2.2.21 (newer Apple SDK) or 2.3+.
 androidx-lifecycle = "2.10.0"
 androidx-testExt = "1.3.0"
 composeMultiplatform = "1.10.3"
 junit = "4.13.2"
-# Builds the library and the sample. Keep it on 2.2.x: iOS (and web) klibs carry the ABI version of
-# the compiler that built them, and Kotlin compilers only read klibs up to their own version.
-kotlin = "2.2.21"
+# Builds the library and the sample. Don't raise it: iOS and web klibs carry the ABI version of the
+# compiler that built them, and compilers only read klibs up to their own version; iOS klibs are
+# also tied to the compiler's Apple SDK bindings, and 2.2.21 moved to a newer SDK (Xcode 26) that
+# older compilers can't link against. AGP 9.1.1 needs at least 2.2.10; 2.2.20 is also the first
+# 2.2 release that compiles iOS klibs on Windows.
+kotlin = "2.2.20"
 kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.9.0"
 kotlinx-datetime = "0.7.1"
-ktor = "3.3.3"
+ktor = "3.3.1"
 retrofit = "3.0.0"
 room = "2.8.5"
 sqlite = "2.6.2"
