@@ -33,9 +33,11 @@ kotlin {
 
     @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
     abiValidation {
+        enabled.set(true)
+        klib { enabled.set(true) }
         // The internal package holds the UI-module SPI (@InternalKotlinspectApi); it is not API.
         filters {
-            exclude {
+            excluded {
                 byNames.add("io.github.asterx5.kotlinspect.internal.**")
             }
         }

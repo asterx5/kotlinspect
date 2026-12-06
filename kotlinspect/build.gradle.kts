@@ -15,9 +15,11 @@ kotlin {
 
     @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
     abiValidation {
+        enabled.set(true)
+        klib { enabled.set(true) }
         // Compose generates public synthetic classes for internal UI; they are not API.
         filters {
-            exclude {
+            excluded {
                 byNames.add("io.github.asterx5.kotlinspect.internal.**")
             }
         }

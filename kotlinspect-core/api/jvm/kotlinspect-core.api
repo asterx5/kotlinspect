@@ -35,6 +35,7 @@ public final class io/github/asterx5/kotlinspect/CaptureHandle$DefaultImpls {
 
 public final class io/github/asterx5/kotlinspect/CaptureSource {
 	public static final field Companion Lio/github/asterx5/kotlinspect/CaptureSource$Companion;
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getId ()Ljava/lang/String;
 	public fun hashCode ()I

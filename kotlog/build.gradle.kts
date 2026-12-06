@@ -15,7 +15,10 @@ kotlin {
     explicitApi()
 
     @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
-    abiValidation()
+    abiValidation {
+        enabled.set(true)
+        klib { enabled.set(true) }
+    }
 
     iosArm64()
     iosSimulatorArm64()
