@@ -35,6 +35,8 @@ import platform.darwin.dispatch_time
 import kotlin.experimental.ExperimentalNativeApi
 
 internal actual object Platform {
+    actual val isSupported: Boolean = true
+
     actual val isReady: Boolean = true
 
     /**

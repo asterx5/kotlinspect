@@ -58,9 +58,10 @@ kotlin {
     }
 
     // jvmAndAndroidMain holds the OkHttp interceptor: code shared by the JVM and Android only.
-    // Extending the default template keeps iosMain, appleMain and the rest as they were.
+    // persistentMain holds the Room database: every platform with storage (all but web, whose
+    // webMain holds the no-op). Extending the default template keeps iosMain, webMain and the
+    // rest as they were.
     @OptIn(org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi::class)
-    // persistentMain holds the Room database: every platform with storage (all but web).
     applyDefaultHierarchyTemplate {
         common {
             group("persistent") {
@@ -74,6 +75,26 @@ kotlin {
     }
 
     jvm()
+
+    // Web: compile-compatibility targets. Everything compiles and runs, and does nothing. Web apps
+    // need Kotlin 2.2 anyway (see webMain below), so these use the 2.2 language and API (@JsFun).
+    js(IR) {
+        browser { testTask { enabled = false } }
+        nodejs()
+        compilerOptions {
+            languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_2)
+            apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_2)
+        }
+    }
+    @OptIn(org.jetbrains.kotlin.gradle.ExperimentalWasmDsl::class)
+    wasmJs {
+        browser { testTask { enabled = false } }
+        nodejs()
+        compilerOptions {
+            languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_2)
+            apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_2)
+        }
+    }
 
     android {
         namespace = "io.github.asterx5.kotlinspect.core"
@@ -113,6 +134,11 @@ kotlin {
             api(project(":kotlog"))
             implementation(libs.ks.coroutines.core)
             implementation(libs.ks.serialization.json)
+            // Room's annotations only: the entities and DAOs are shared, the database is not.
+            implementation(libs.ks.room.common)
+        }
+        // The Room database: every platform with storage, which is all but web.
+        getByName("persistentMain").dependencies {
             implementation(libs.ks.room.runtime)
         }
         // OkHttp is the app's own dependency: compileOnly keeps it out of the published POM and
@@ -128,6 +154,11 @@ kotlin {
         }
         iosMain.dependencies {
             implementation(libs.ks.sqlite.bundled)
+        }
+        // Kotlin/JS and Wasm accept only the standard library of the compiler that builds them, so
+        // web apps get the 2.2 one (and need Kotlin 2.2); other platforms keep 2.1.20.
+        webMain.dependencies {
+            implementation(kotlin("stdlib", libs.versions.kotlin.get()))
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)

@@ -1,6 +1,7 @@
 package io.github.asterx5.kotlinspect
 
 import io.github.asterx5.kotlinspect.internal.KotlinspectRuntime
+import io.github.asterx5.kotlinspect.internal.Platform
 import io.github.asterx5.kotlinspect.internal.capture.CallRule
 import io.github.asterx5.kotlinspect.internal.capture.HttpCapture
 import io.github.asterx5.kotlinspect.internal.capture.RuleChain
@@ -47,7 +48,8 @@ public class KotlinspectPluginConfig {
  */
 public val KotlinspectPlugin: ClientPlugin<KotlinspectPluginConfig> =
     createClientPlugin("Kotlinspect", ::KotlinspectPluginConfig) {
-        if (!pluginConfig.enabled) return@createClientPlugin
+        // Not supported (web): install nothing, so the client behaves as if the plugin were absent.
+        if (!pluginConfig.enabled || !Platform.isSupported) return@createClientPlugin
         val runtimeProvider = pluginConfig.runtimeProvider
         val clientSession = pluginConfig.session
         val rules = pluginConfig.rules.toList()

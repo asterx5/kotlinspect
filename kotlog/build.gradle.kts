@@ -25,6 +25,17 @@ kotlin {
 
     jvm()
 
+    // Web: compile-compatibility targets. Everything compiles and runs, and does nothing.
+    js(IR) {
+        browser { testTask { enabled = false } }
+        nodejs()
+    }
+    @OptIn(org.jetbrains.kotlin.gradle.ExperimentalWasmDsl::class)
+    wasmJs {
+        browser { testTask { enabled = false } }
+        nodejs()
+    }
+
     android {
         namespace = "io.github.asterx5.kotlog"
         compileSdk = libs.versions.ks.compileSdk.get().toInt()
@@ -45,6 +56,11 @@ kotlin {
     }
 
     sourceSets {
+        // Kotlin/JS and Wasm accept only the standard library of the compiler that builds them, so
+        // web apps get the 2.2 one (and need Kotlin 2.2); other platforms keep 2.1.20.
+        webMain.dependencies {
+            implementation(kotlin("stdlib", libs.versions.kotlin.get()))
+        }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
         }

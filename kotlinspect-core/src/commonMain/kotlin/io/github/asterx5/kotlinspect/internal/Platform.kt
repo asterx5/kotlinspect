@@ -10,6 +10,12 @@ internal expect object Platform {
     /** Debuggable APK on Android, debug framework on iOS, not a packaged app on desktop. */
     val isDebugBuild: Boolean
 
+    /**
+     * False on web, where Kotlinspect is a no-op: no capture, no database, no files, no UI, and the
+     * Ktor plugin installs nothing.
+     */
+    val isSupported: Boolean
+
     /** Shows the automatic bubble and toast. Called once, when capture starts. */
     fun onRuntimeStarted(host: KotlinspectHost)
 
