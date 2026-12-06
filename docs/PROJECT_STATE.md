@@ -492,6 +492,10 @@ verified on the GitHub-login Central account.
 - Maven Central file limit: about 2–3 releases a month (section 10).
 
 **Gotchas met during development:**
+- **Set the JVM target on every jvm() target.** Without it the desktop jar is compiled for the JDK
+  running the build (Java 21 here): beta04-beta12 shipped Java 21 bytecode, which apps on Java 11/17
+  cannot load. All modules now use `JvmTarget.JVM_11`; check with
+  `unzip -p <jar> <some>.class | od -An -tu1 -j6 -N2` (55 = Java 11).
 - Python on this Windows machine defaults to cp1252; always pass `encoding='utf-8'` in scripts
   that edit sources (it corrupted `·` characters once). Bash heredocs passed through tools can also
   turn `'\n'` literals into real newlines; prefer the editor for such lines.

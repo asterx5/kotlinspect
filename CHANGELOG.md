@@ -29,6 +29,7 @@ All versions are on Maven Central as `io.github.asterx5:kotlinspect:<version>`.
 - **Breaking for Swift package users:** the old `KotlinspectSwiftUI` product is gone. KMP apps place the overlay through their own framework (see the README); pure Swift apps use the new `Kotlinspect` product.
 - **HAR export:** any session or a single call becomes a HAR 1.2 file for Chrome DevTools, Charles, Proxyman or Insomnia. *Export as HAR* in the sessions panel and *Share as HAR* on a call, in the Compose and native iOS inspectors; Android and iOS open the share sheet, desktop asks where to save. `Kotlinspect.exportHar(sessionId)` and `exportHar(callIds)` (experimental) with `HarExportOptions`. Exports contain only what the inspector shows, so redaction applies, and are cleaned up after 24 hours.
 - **OkHttp and Retrofit** on Android and desktop: `OkHttpClient.Builder().kotlinspect()` (or `KotlinspectInterceptor`) records every call on that client, in the same dependency and without adding OkHttp to apps that don't use it. Works with OkHttp 4.9 and newer, including 5.x. Per-client and per-request sessions, `peekBody` read-ahead up to `maxBodyBytes`, gzip bodies decoded, event streams and one-shot or duplex bodies left untouched. Optional `KotlinspectEventListenerFactory` adds DNS, connect, TLS, send, wait and receive times.
+- Fix: the desktop (JVM) jars were compiled for Java 21 (class file 65), so desktop apps running on Java 11 or 17 failed with `UnsupportedClassVersionError`. They now target Java 11, like Android.
 
 ## 1.0.0-beta12
 
