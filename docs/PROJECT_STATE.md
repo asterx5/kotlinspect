@@ -44,7 +44,8 @@ the app uses Compose, with zero setup and zero risk in release builds.
 | Ingestion API, nested-capture dedupe, database v3 | Done, tested on the JVM |
 | OkHttp interceptor and event listener (Android, desktop) | Done, tested on OkHttp 4.9.3, 4.12.1, 5.5.1; Retrofit sample checked on the Android emulator |
 | HAR export (Compose, UIKit, API) | Done, tested (golden file); Android share checked on the emulator |
-| Web (js, wasmJs) targets | **Skipped** for now (would need Kotlin 2.4 for web apps); parked on `vnext-web` |
+| Kotlin floors: 2.1.20 (Android, desktop), 2.2.0 (iOS, web) | Done: the library builds with Kotlin 2.2.21 (was 2.4.20, which made iOS need 2.4). Verified by the `compat/` apps (2.2.0: desktop, JS and Wasm run, Android builds, Compose overlay in browser apps; 2.1.20: desktop runs, Android builds) and the CI `compat` job (iOS simulator) |
+| Web (js, wasmJs) targets, no-op | Done, tested (Node, JS and Wasm); `webApp` sample checked in a browser |
 | Swift package for pure iOS apps (`Kotlinspect`; Alamofire adapter in its own package, `swift/KotlinspectAlamofire`, published to `kotlinspect-alamofire`) | Done. Verified by the macOS CI workflow (`ios.yml`): Kotlin tests on the simulator, both packages' tests, interface check, sample UI tests in Debug and Release (inert, no database), Kotlinspect-only apps never fetch Alamofire, the adapter's published form, Alamofire 5.4.0 floor. **Not yet run on a real iPhone** |
 | Old `KotlinspectSwiftUI` package | Removed on `vnext` |
 | Minimum-version dependency floors | Done, verified with an old-toolchain Android app |
@@ -336,8 +337,12 @@ Exact signatures are tracked in `kotlinspect-core/api/`, `kotlinspect/api/` and 
 
 ## 8. Dependency floors
 
-Declared by the library (`ks-*` entries in `libs.versions.toml`). Built with Kotlin 2.4.20 but with
-`languageVersion`/`apiVersion` 2.1 and `coreLibrariesVersion = 2.1.20`.
+Declared by the library (`ks-*` entries in `libs.versions.toml`). Built with Kotlin 2.2.21 with
+`languageVersion`/`apiVersion` 2.1 and `coreLibrariesVersion = 2.1.20` (web targets: 2.2, as
+Kotlin/JS and Wasm accept only their compiler's standard library). **Keep the build compiler on
+2.2.x:** iOS and web klibs carry the compiler's ABI version (2.2.0), and older compilers refuse newer
+ones. AGP 9.1.1 needs at least 2.2.10. The sample's libraries are pinned to the newest built with
+Kotlin 2.2 (Compose 1.10.3, Ktor 3.3.3).
 
 | Dependency | Minimum | Why this floor |
 |---|---|---|
@@ -375,7 +380,7 @@ The Compose module has no automated tests.
 | MigrationTest | a version-1 database (built from the exported schema) opens as version 2 with its data |
 | KotlogTest (kotlog) | levels, layers, console text, sinks, sink failures swallowed |
 
-**ABI:** `./gradlew checkKotlinAbi` for all three modules.
+**ABI:** `./gradlew checkLegacyAbi` for all three modules (the Kotlin 2.2 task name).
 
 **Binary compatibility with newer dependencies** (by hand, before each release). The library is
 compiled against old floors but runs on whatever newer versions the app uses; a mismatch only shows
@@ -406,7 +411,7 @@ Environment used: Windows, Android Studio JBR as `JAVA_HOME`, Git Bash. Common c
 
 ```bash
 ./gradlew :kotlinspect-core:jvmTest
-./gradlew checkKotlinAbi                       # updateKotlinAbi after deliberate API changes
+./gradlew checkLegacyAbi                       # updateLegacyAbi after deliberate API changes
 ./gradlew :kotlinspect-core:publishToMavenLocal :kotlinspect:publishToMavenLocal
 ./gradlew :androidApp:assembleDebug            # sample consumes the library from Maven Local
 ./gradlew :desktopApp:run
@@ -471,11 +476,11 @@ verified on the GitHub-login Central account.
   run in the owner's app but nobody has gone through them systematically.
 - Calling `Kotlog` from Swift (`Kotlog.shared.d(tag:message:layer:)`) with `kotlog` exported.
 - The Swift package (`vnext`) on a real iPhone: CI runs it only on simulators.
-- An iOS app on Kotlin 2.1.x consuming the klibs (Android/JVM floors are verified).
 
 **Limitations:**
-- iOS apps need Kotlin 2.4+: the iOS klibs are built by Kotlin 2.4.20 (`abi_version=2.4.0`), which
-  older Kotlin/Native compilers cannot read. The 2.1.20 floor applies to Android and desktop.
+- iOS and web apps need Kotlin 2.2.0+ (klibs built by Kotlin 2.2.21, `abi_version=2.2.0`); Android
+  and desktop need 2.1.20+. Going lower for iOS would mean building with Kotlin 2.1 and AGP 8.
+- On web Kotlinspect is a no-op (no capture, storage or UI).
 - Released versions (beta12) capture Ktor only. `vnext` adds OkHttp/Retrofit (Android, desktop)
   and URLSession/Alamofire (Swift package).
 - The Swift package's simulator slice is arm64 only (no Intel Mac simulators).
@@ -532,8 +537,8 @@ Suggested order:
    repository only); run `release-ios.yml` (it tags both repositories, so do not push tags by
    hand); publish to Maven Central.
 1. **Verify on iPhone** what the owner's Compose app does not exercise: a SwiftUI/UIKit app on `kotlinspect-core`, the Swift package, `Kotlog` from Swift, and a pass through the native screens.
-2. **iOS for older Kotlin:** build the iOS klibs with a toolchain older Kotlin/Native can read
-   (for example a separate build on KGP 2.2), so the 2.1.20 floor also holds on iOS.
+2. **iOS for older Kotlin:** done for 2.2 (`vnext`). Kotlin 2.1 on iOS would need the library built
+   with Kotlin 2.1 and AGP 8; not planned.
 3. **CI workflow:** run `jvmTest` and `checkKotlinAbi` on pushes; automate the two binary-compatibility
    scans (iOS klib against current Compose klibs, desktop jar against the current Compose classpath).
    The macOS workflow (`ios.yml`, `vnext`) already builds and UI-tests the Swift sample; a Compose
@@ -545,8 +550,8 @@ Suggested order:
 4. **v2 features** (hooks already exist): mocking and error injection (rule chain), HAR import
    (export is done on `vnext`), duplicate-call warnings and session diff (endpoint key + fingerprint),
    WebSocket/GraphQL sources (record SPI).
-5. **Web targets** (js, wasmJs, no-op): parked on `vnext-web`; they need Kotlin 2.4 in web apps
-   until the klibs are built with an older toolchain (same fix as item 2).
+5. **Web targets:** done as a no-op (`vnext`). Real capture on web (fetch/XHR, in-memory store and
+   the Compose UI) is a possible later step.
 6. Out-of-scope items from the original v1 scope, still open: Android system notifications,
    shake-to-open, a desktop viewer pulling sessions from devices.
 

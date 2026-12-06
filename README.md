@@ -406,7 +406,7 @@ If your app uses newer versions, Gradle keeps yours.
 
 | | Minimum |
 |---|---|
-| Kotlin | 2.1.20 on Android and desktop; **2.4.0 on iOS** (see below) |
+| Kotlin | 2.1.20 on Android and desktop; **2.2.0 on iOS and web** (see below) |
 | Ktor client | 3.0.0 |
 | Compose Multiplatform / Jetpack Compose | 1.7.0 |
 | kotlinx-coroutines | 1.9.0 |
@@ -415,10 +415,15 @@ If your app uses newer versions, Gradle keeps yours.
 | Android | minSdk 24, compileSdk 34, AndroidX Activity 1.8.2 |
 | iOS | Native inspector on iOS 14+, Compose inspector below |
 
-**iOS and Kotlin 2.4:** the iOS libraries are built with the Kotlin 2.4 compiler, and Kotlin/Native
-only reads libraries built by the same or an older compiler line. An iOS app therefore needs
-Kotlin 2.4 or newer; Android and desktop apps keep the 2.1.20 floor. Building the iOS libraries so
-older Kotlin can read them is planned.
+**iOS and web need Kotlin 2.2:** Kotlin/Native and Kotlin/JS only read libraries built by the same
+or an older compiler line, and Kotlinspect's are built with Kotlin 2.2. Android and desktop apps
+keep the 2.1.20 floor. (Up to 1.0.0-beta12, iOS needed Kotlin 2.4.)
+
+**Web (JS and Wasm):** every module also publishes `js` and `wasmJs`, so a Kotlin Multiplatform
+project with web targets keeps Kotlinspect in `commonMain`. On web Kotlinspect does nothing in
+this version: everything compiles and runs, `isEnabled` is false, the Ktor plugin passes calls
+through untouched, the overlay draws nothing, HAR export fails with "not supported on web", and
+`Kotlog` prints to the browser console. The first use prints one console notice saying so.
 
 ## Configuration
 
@@ -510,10 +515,12 @@ Use `enabled = false` as a master switch in any build.
   `asterx5/kotlinspect-alamofire` by the release workflow; change it here, not there.
 - `samples/swift-ios/`: the SwiftUI sample for the Swift package (XcodeGen project).
 - `shared/`, `androidApp/`, `desktopApp/`, `iosApp/`: a sample app with a playground and a Postman-style request builder. It consumes the library from Maven Local, the same way other apps do.
+- `webApp/`: the web sample (JS and Wasm), where Kotlinspect is a no-op (`./gradlew :webApp:wasmJsBrowserDevelopmentRun`).
+- `compat/`: standalone apps on the oldest supported Kotlin (2.2.0 with every platform, 2.1.20 with Android and desktop), run by CI.
 
 ```bash
 ./gradlew :kotlinspect-core:jvmTest     # tests
-./gradlew checkKotlinAbi                # public API check for both modules (updateKotlinAbi after deliberate changes)
+./gradlew checkLegacyAbi                # public API check for all modules (updateLegacyAbi after deliberate changes)
 ./gradlew :kotlog:publishToMavenLocal :kotlinspect-core:publishToMavenLocal :kotlinspect:publishToMavenLocal
 ./gradlew :androidApp:assembleDebug
 ./gradlew :desktopApp:run

@@ -25,8 +25,10 @@ Find out:
 - **What UI the apps use.** Look for Compose Multiplatform or Jetpack Compose (`org.jetbrains.compose`
   plugin, `@Composable`) versus a SwiftUI/UIKit iOS app (Swift views in `iosApp/` and no
   `ComposeUIViewController`).
-- **Versions.** Kotlinspect needs Kotlin 2.1.20+ (2.4+ for iOS targets), Ktor 3.0+, Compose 1.7+ (if Compose is used),
-  Android minSdk 24 and compileSdk 34+. If the project is below these, say which one and ask
+- **Versions.** Kotlinspect needs Kotlin 2.1.20+ on Android and desktop, 2.2.0+ for iOS and web
+  (js, wasmJs) targets, Ktor 3.0+, Compose 1.7+ (if Compose is used). On web Kotlinspect compiles
+  in `commonMain` and does nothing (no capture, no UI), so web targets need no special setup.
+  Android needs minSdk 24 and compileSdk 34+. If the project is below these, say which one and ask
   before upgrading anything, because Gradle would otherwise pull the newer versions in silently.
 
 ## 2. Pick the artifact
