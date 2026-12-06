@@ -158,8 +158,11 @@ version `1.0.0-SNAPSHOT` so local publishing never overwrites a released version
 - **First blocked, then done:** with the library built by Kotlin 2.4.20, web would have needed
   Kotlin 2.4 in apps (JS and Wasm accept only their compiler's standard library), so web was first
   skipped and parked on `vnext-web`. The owner then accepted **Kotlin 2.2 for iOS and web**
-  (2026-12-06): the library now builds with Kotlin 2.2.21 (AGP 9.1.1 needs at least 2.2.10, and
-  2.2.20+ compiles iOS klibs on Windows), and the parked work was finished on `vnext`.
+  (2026-12-06): the library now builds with Kotlin 2.2.20 (AGP 9.1.1 needs at least 2.2.10, and
+  2.2.20 is the first 2.2 release that compiles iOS klibs on Windows), and the parked work was
+  finished on `vnext`. **Not 2.2.21:** its Apple SDK bindings moved to Xcode 26, and iOS klibs built
+  with it reference UIKit members older compilers lack (`UIView.setNeedsUpdateProperties`); apps on
+  Kotlin 2.2.0 to 2.2.20 then failed to link (found by the CI `compat` job).
 - **Web no-op:** `Platform.isSupported` (false on web only) makes the Ktor plugin install nothing
   and HAR export fail with "not supported on web"; `Platform.isReady` is false, so Kotlinspect is
   never enabled and every API returns its disabled value. Both getters print the one console notice.
@@ -172,13 +175,15 @@ version `1.0.0-SNAPSHOT` so local publishing never overwrites a released version
   interceptor") and `KotlogWebTest` on Node for JS and Wasm; breaking the no-op makes them fail.
   `compat/kotlin-2.2`, an app on Kotlin 2.2.0 using the published artifacts from `commonMain`: run
   on desktop (recorded), JS and Wasm (no-op), built for Android, and the Compose overlay rendered
-  in JS and Wasm browser apps; the CI `compat` job adds the iOS simulator. `compat/kotlin-2.1`
+  in JS and Wasm browser apps; the CI `compat` job adds the iOS simulator (tests and the Compose
+  framework link, on Kotlin 2.2.0, 2.2.10 and 2.2.20). It also found that the desktop jars were Java
+  21 bytecode since the first betas (`jvm()` had no JVM target); they now target Java 11. `compat/kotlin-2.1`
   re-checks Android and desktop on Kotlin 2.1.20. `webApp` (spec 3.5) builds for JS and Wasm and
   was checked in a browser.
 - **Found while investigating:** the published iOS klibs (beta12 included) have
   `abi_version=2.4.0` and `compiler_version=2.4.20` in their manifest. Kotlin/Native compilers before
   2.4 refuse klibs with a newer ABI version, so iOS apps already need Kotlin 2.4+; the "2.1.20"
-  floor held for Android and desktop only. Fixed by building with Kotlin 2.2.21 (see above): the
+  floor held for Android and desktop only. Fixed by building with Kotlin 2.2.20 (see above): the
   klibs now carry `abi_version=2.2.0`. The sample pins libraries whose iOS klibs are ABI 2.2.0.
 
 ### Phase 4: Swift package

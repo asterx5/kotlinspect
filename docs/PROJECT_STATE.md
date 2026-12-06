@@ -44,7 +44,7 @@ the app uses Compose, with zero setup and zero risk in release builds.
 | Ingestion API, nested-capture dedupe, database v3 | Done, tested on the JVM |
 | OkHttp interceptor and event listener (Android, desktop) | Done, tested on OkHttp 4.9.3, 4.12.1, 5.5.1; Retrofit sample checked on the Android emulator |
 | HAR export (Compose, UIKit, API) | Done, tested (golden file); Android share checked on the emulator |
-| Kotlin floors: 2.1.20 (Android, desktop), 2.2.0 (iOS, web) | Done: the library builds with Kotlin 2.2.21 (was 2.4.20, which made iOS need 2.4). Verified by the `compat/` apps (2.2.0: desktop, JS and Wasm run, Android builds, Compose overlay in browser apps; 2.1.20: desktop runs, Android builds) and the CI `compat` job (iOS simulator) |
+| Kotlin floors: 2.1.20 (Android, desktop), 2.2.0 (iOS, web) | Done: the library builds with Kotlin 2.2.20 (was 2.4.20, which made iOS need 2.4). Verified by the `compat/` apps (2.2.0: desktop, JS and Wasm run, Android builds, Compose overlay in browser apps; 2.1.20: desktop runs, Android builds) and the CI `compat` job (iOS simulator tests and framework links on Kotlin 2.2.0) |
 | Web (js, wasmJs) targets, no-op | Done, tested (Node, JS and Wasm); `webApp` sample checked in a browser |
 | Swift package for pure iOS apps (`Kotlinspect`; Alamofire adapter in its own package, `swift/KotlinspectAlamofire`, published to `kotlinspect-alamofire`) | Done. Verified by the macOS CI workflow (`ios.yml`): Kotlin tests on the simulator, both packages' tests, interface check, sample UI tests in Debug and Release (inert, no database), Kotlinspect-only apps never fetch Alamofire, the adapter's published form, Alamofire 5.4.0 floor. **Not yet run on a real iPhone** |
 | Old `KotlinspectSwiftUI` package | Removed on `vnext` |
@@ -337,12 +337,13 @@ Exact signatures are tracked in `kotlinspect-core/api/`, `kotlinspect/api/` and 
 
 ## 8. Dependency floors
 
-Declared by the library (`ks-*` entries in `libs.versions.toml`). Built with Kotlin 2.2.21 with
+Declared by the library (`ks-*` entries in `libs.versions.toml`). Built with Kotlin 2.2.20 with
 `languageVersion`/`apiVersion` 2.1 and `coreLibrariesVersion = 2.1.20` (web targets: 2.2, as
 Kotlin/JS and Wasm accept only their compiler's standard library). **Keep the build compiler on
-2.2.x:** iOS and web klibs carry the compiler's ABI version (2.2.0), and older compilers refuse newer
-ones. AGP 9.1.1 needs at least 2.2.10. The sample's libraries are pinned to the newest built with
-Kotlin 2.2 (Compose 1.10.3, Ktor 3.3.3).
+2.2.20:** iOS and web klibs carry the compiler's ABI version (2.2.0), which older compilers refuse
+when newer, and iOS klibs also depend on the compiler's Apple SDK bindings (2.2.21's are newer and
+broke iOS apps on 2.2.0-2.2.20). AGP 9.1.1 needs at least 2.2.10. The sample's libraries are pinned
+to the newest built with Kotlin 2.2.20 or older (Compose 1.10.3, Ktor 3.3.1).
 
 | Dependency | Minimum | Why this floor |
 |---|---|---|
@@ -478,7 +479,7 @@ verified on the GitHub-login Central account.
 - The Swift package (`vnext`) on a real iPhone: CI runs it only on simulators.
 
 **Limitations:**
-- iOS and web apps need Kotlin 2.2.0+ (klibs built by Kotlin 2.2.21, `abi_version=2.2.0`); Android
+- iOS and web apps need Kotlin 2.2.0+ (klibs built by Kotlin 2.2.20, `abi_version=2.2.0`); Android
   and desktop need 2.1.20+. Going lower for iOS would mean building with Kotlin 2.1 and AGP 8.
 - On web Kotlinspect is a no-op (no capture, storage or UI).
 - Released versions (beta12) capture Ktor only. `vnext` adds OkHttp/Retrofit (Android, desktop)

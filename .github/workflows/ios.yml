@@ -213,7 +213,8 @@ jobs:
 
   # Apps on the oldest supported Kotlin, using the published artifacts from commonMain (see
   # compat/README.md): 2.2.0 with every platform (iOS simulator tests and frameworks need macOS),
-  # 2.1.20 with Android and desktop.
+  # 2.1.20 with Android and desktop. iOS klibs also depend on the Apple SDK bindings of the
+  # compiler that built them (Kotlin 2.2.20): a library built by 2.2.21 failed to link here.
   compat:
     runs-on: macos-15
     timeout-minutes: 90
@@ -230,39 +231,14 @@ jobs:
       - name: Publish the library to Maven Local
         run: $STEP publish ./gradlew :kotlog:publishToMavenLocal :kotlinspect-core:publishToMavenLocal :kotlinspect:publishToMavenLocal --console=plain
 
-      - name: Kotlin 2.2.0 app (Android, desktop, JS, Wasm)
+      - name: Kotlin 2.2.0 app (Android, desktop, iOS, JS, Wasm)
         working-directory: compat/kotlin-2.2
         run: |
           set +e
-          ../../$STEP compat-2.2.0 ./gradlew :core:jvmTest :core:jsNodeTest :core:wasmJsNodeTest :core:assembleDebug             :ui:compileKotlinJvm :ui:assembleDebug :ui:jsBrowserDistribution :ui:wasmJsBrowserDistribution --continue --console=plain
+          ../../$STEP compat-2.2.0 ./gradlew :core:jvmTest :core:jsNodeTest :core:wasmJsNodeTest :core:iosSimulatorArm64Test             :core:assembleDebug :ui:compileKotlinJvm :ui:assembleDebug :ui:linkDebugFrameworkIosSimulatorArm64             :ui:linkDebugFrameworkIosArm64 :ui:jsBrowserDistribution :ui:wasmJsBrowserDistribution --continue --console=plain
           status=$?
           ../../.github/scripts/test-results.sh "2.2.0" core/build/test-results
           exit $status
-
-      # Kotlin/Native compiles against the Apple SDK bindings bundled with each compiler, so iOS
-      # apps need a compiler whose bindings have what the library's (Kotlin 2.2.20) reference.
-      - name: Kotlin 2.2.20 app (iOS simulator tests, frameworks)
-        working-directory: compat/kotlin-2.2
-        run: |
-          set +e
-          ../../$STEP compat-2.2.20 ./gradlew -PcompatKotlinVersion=2.2.20 :core:iosSimulatorArm64Test             :ui:linkDebugFrameworkIosSimulatorArm64 :ui:linkDebugFrameworkIosArm64 --continue --console=plain
-          status=$?
-          ../../.github/scripts/test-results.sh "2.2.20" core/build/test-results
-          exit $status
-
-      # Informational: whether older 2.2 releases link the iOS libraries too.
-      - name: Kotlin 2.2.0 and 2.2.10 on iOS (informational)
-        working-directory: compat/kotlin-2.2
-        if: always()
-        continue-on-error: true
-        run: |
-          for v in 2.2.10 2.2.0; do
-            if ./gradlew -PcompatKotlinVersion=$v :core:iosSimulatorArm64Test :ui:linkDebugFrameworkIosSimulatorArm64 --console=plain > ../../build/compat-$v.log 2>&1; then
-              echo "::notice title=iOS on Kotlin $v::tests pass and the Compose framework links"
-            else
-              echo "::notice title=iOS on Kotlin $v::fails: $(grep -m1 -E '^e: |FAILED' ../../build/compat-$v.log | cut -c1-300)"
-            fi
-          done
 
       - name: Kotlin 2.1.20 app (Android, desktop)
         working-directory: compat/kotlin-2.1
