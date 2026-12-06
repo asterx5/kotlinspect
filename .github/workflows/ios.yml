@@ -230,15 +230,34 @@ jobs:
       - name: Publish the library to Maven Local
         run: $STEP publish ./gradlew :kotlog:publishToMavenLocal :kotlinspect-core:publishToMavenLocal :kotlinspect:publishToMavenLocal --console=plain
 
-      - name: Kotlin 2.2.0 app (Android, desktop, iOS, JS, Wasm)
+      - name: Kotlin 2.2.0 app (Android, desktop, JS, Wasm)
         working-directory: compat/kotlin-2.2
         run: |
-          ../../$STEP compat-2.2 ./gradlew :core:allTests :core:assembleDebug \
-            :ui:compileKotlinJvm :ui:assembleDebug :ui:linkDebugFrameworkIosSimulatorArm64 :ui:linkDebugFrameworkIosArm64 \
-            :ui:jsBrowserDistribution :ui:wasmJsBrowserDistribution --console=plain
+          ../../$STEP compat-2.2.0 ./gradlew :core:jvmTest :core:jsNodeTest :core:wasmJsNodeTest :core:assembleDebug             :ui:compileKotlinJvm :ui:assembleDebug :ui:jsBrowserDistribution :ui:wasmJsBrowserDistribution --console=plain
           for f in core/build/test-results/*/*.xml; do
-            echo "::notice title=$(basename "$(dirname "$f")")::$(grep -o 'tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' "$f" | head -1)"
+            echo "::notice title=2.2.0 $(basename "$(dirname "$f")")::$(grep -o 'tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' "$f" | head -1)"
           done
+
+      # Kotlin/Native compiles against the Apple SDK bindings bundled with each compiler; the library's
+      # (Kotlin 2.2.21) include UIKit members older 2.2 releases lack, so iOS apps need 2.2.20+.
+      - name: Kotlin 2.2.20 app (iOS simulator tests, frameworks)
+        working-directory: compat/kotlin-2.2
+        run: |
+          ../../$STEP compat-2.2.20 ./gradlew -PcompatKotlinVersion=2.2.20 :core:iosSimulatorArm64Test             :ui:linkDebugFrameworkIosSimulatorArm64 :ui:linkDebugFrameworkIosArm64 --console=plain
+          for f in core/build/test-results/iosSimulatorArm64Test/*.xml; do
+            echo "::notice title=2.2.20 iosSimulatorArm64Test::$(grep -o 'tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' "$f" | head -1)"
+          done
+
+      # Informational: records whether an older 2.2 release links the iOS libraries too.
+      - name: Kotlin 2.2.10 on iOS (informational)
+        working-directory: compat/kotlin-2.2
+        continue-on-error: true
+        run: |
+          if ./gradlew -PcompatKotlinVersion=2.2.10 :core:linkDebugTestIosSimulatorArm64 --console=plain > ../../build/compat-2.2.10.log 2>&1; then
+            echo "::notice title=iOS on Kotlin 2.2.10::links"
+          else
+            echo "::notice title=iOS on Kotlin 2.2.10::does not link: $(grep -m1 -E '^e: ' ../../build/compat-2.2.10.log | cut -c1-300)"
+          fi
 
       - name: Kotlin 2.1.20 app (Android, desktop)
         working-directory: compat/kotlin-2.1
