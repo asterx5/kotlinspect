@@ -210,3 +210,47 @@ jobs:
             build/logs
             kotlinspect-core/build/XCFrameworks/release/KotlinspectCore.xcframework.zip
           if-no-files-found: ignore
+
+  # Apps on the oldest supported Kotlin, using the published artifacts from commonMain (see
+  # compat/README.md): 2.2.0 with every platform (iOS simulator tests and frameworks need macOS),
+  # 2.1.20 with Android and desktop.
+  compat:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Publish the library to Maven Local
+        run: $STEP publish ./gradlew :kotlog:publishToMavenLocal :kotlinspect-core:publishToMavenLocal :kotlinspect:publishToMavenLocal --console=plain
+
+      - name: Kotlin 2.2.0 app (Android, desktop, iOS, JS, Wasm)
+        working-directory: compat/kotlin-2.2
+        run: |
+          ../../$STEP compat-2.2 ./gradlew :core:allTests :core:assembleDebug \
+            :ui:compileKotlinJvm :ui:assembleDebug :ui:linkDebugFrameworkIosSimulatorArm64 :ui:linkDebugFrameworkIosArm64 \
+            :ui:jsBrowserDistribution :ui:wasmJsBrowserDistribution --console=plain
+          for f in core/build/test-results/*/*.xml; do
+            echo "::notice title=$(basename "$(dirname "$f")")::$(grep -o 'tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' "$f" | head -1)"
+          done
+
+      - name: Kotlin 2.1.20 app (Android, desktop)
+        working-directory: compat/kotlin-2.1
+        run: ../../$STEP compat-2.1 ./gradlew :app:jvmTest :app:assembleDebug --console=plain
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compat-results
+          path: |
+            build/logs
+            compat/*/build/logs
+            compat/*/*/build/test-results
+          if-no-files-found: ignore
