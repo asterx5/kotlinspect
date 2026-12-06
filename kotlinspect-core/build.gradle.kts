@@ -74,7 +74,13 @@ kotlin {
         }
     }
 
-    jvm()
+    // Java 11 bytecode, like Android: without this the desktop jar targets the JDK that runs the
+    // build (21), and desktop apps on Java 11 or 17 fail to load it.
+    jvm {
+        compilerOptions {
+            jvmTarget = JvmTarget.JVM_11
+        }
+    }
 
     // Web: compile-compatibility targets. Everything compiles and runs, and does nothing. Web apps
     // need Kotlin 2.2 anyway (see webMain below), so these use the 2.2 language and API (@JsFun).
