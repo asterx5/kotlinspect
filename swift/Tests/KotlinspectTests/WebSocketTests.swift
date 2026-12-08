@@ -46,9 +46,11 @@ final class WebSocketTests: XCTestCase {
     func testConversationIsRecorded() async throws {
         let socket = URLSession(configuration: .default).kotlinspectWebSocket(with: url("case=conversation"))
         socket.resume()
-        XCTAssertEqual(text(try await socket.receive()), "hello", "is the echo server running? (\(url("")))")
+        let greeting = try await socket.receive()
+        XCTAssertEqual(text(greeting), "hello", "is the echo server running? (\(url("")))")
         try await socket.send(.string("ping"))
-        XCTAssertEqual(text(try await socket.receive()), "echo:ping", "the app gets the server's reply unchanged")
+        let reply = try await socket.receive()
+        XCTAssertEqual(text(reply), "echo:ping", "the app gets the server's reply unchanged")
         try await socket.send(.data(Data([1, 2, 3])))
         guard case .data(let bytes) = try await socket.receive() else { return XCTFail("expected data") }
         XCTAssertEqual(bytes, Data([1, 2, 3]))
