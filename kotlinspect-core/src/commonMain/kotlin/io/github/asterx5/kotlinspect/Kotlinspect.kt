@@ -122,7 +122,7 @@ public object Kotlinspect {
     public val callCount: Flow<Int>
         get() = currentSessionFlow { rt, id -> rt.database.records().observeCounts(id).map { it.total } }.withDefault(0)
 
-    /** Number of calls in the current session that have not finished. */
+    /** Number of calls in the current session that have not finished. Open WebSockets are not counted. */
     public val inFlightCount: Flow<Int>
         get() = currentSessionFlow { rt, id -> rt.database.records().observeCounts(id).map { it.inFlight } }.withDefault(0)
 
@@ -130,7 +130,7 @@ public object Kotlinspect {
     public val logCount: Flow<Int>
         get() = currentSessionFlow { rt, id -> rt.database.logs().observeCount(id) }.withDefault(0)
 
-    /** Number of failed calls and 4xx/5xx responses in the current session. */
+    /** Number of failed calls, 4xx/5xx responses and GraphQL responses with errors in the current session. */
     public val errorCount: Flow<Int>
         get() = currentSessionFlow { rt, id -> rt.database.records().observeCounts(id).map { it.errors } }.withDefault(0)
 

@@ -267,3 +267,36 @@ version `1.0.0-SNAPSHOT` so local publishing never overwrites a released version
   Alamofire, and the script's output is checked with `swift package dump-package`.
 - **Not covered:** the Kotlin ingestion tests run on the JVM only (their helpers are JVM test
   code); CI runs the common Kotlin tests on the iOS simulator.
+
+### Phase 5: WebSockets and GraphQL (2026-12-08, owner request after the 2.2 work)
+
+- **Model:** a WebSocket is a record of kind `websocket` (method GET, the handshake's URL and
+  headers) that stays Pending while open, plus rows in `ws_messages` (direction, type text, binary
+  or close, payload, size, close code). Database v4, auto-migrated. Lists sort by last activity, so
+  an open socket rises with each message (owner's requirement); open sockets are excluded from
+  "in flight" and the average duration, and are exported to HAR even when pending.
+- **Ktor:** no hook exists for frames, so the plugin swaps the session the app receives
+  (response pipeline, After phase) for `DefaultClientWebSocketSession(call, RecordingWebSocketSession)`.
+  The recording session delegates everything to the original and wraps only `incoming`, `outgoing`
+  and `send`, by interface delegation rather than pumping through new channels: a pump would change
+  buffering and the order of a close sent through `send` versus `outgoing`, and break
+  `webSocketSession()`, which waits on `outgoing.invokeOnClose`. Consequence: received frames are
+  recorded when the app takes them. Both channel interfaces were checked to have the same members
+  in coroutines 1.9.0 and 1.11.0, and the session interfaces in Ktor 3.0.0 and 3.5.2. The handshake
+  is no longer teed (its "body" is the session), and the record leaves the dedupe table once the
+  handshake is done, so a later request to the same URL is never merged into it.
+- **OkHttp:** a `WebSocket.Factory` wrapper; the app's listener gets the recording socket. The
+  interceptor skips handshakes tagged by the factory. Found while testing: on OkHttp 5 a 101
+  response body throws when read, which left interceptor records of WebSocket handshakes pending
+  forever; fixed.
+- **Swift:** URLSession WebSocket tasks bypass URLProtocol, so the package offers an explicit
+  wrapper (`KotlinspectWebSocket`) rather than swizzling a private class. Its end is detected from
+  receive failures, `cancel`, and KVO on the task's state.
+- **GraphQL:** detected in the runtime for every source, by parsing the document's top-level
+  definitions (a small scanner), so a JSON `query` that is not a document is ignored. Labels only:
+  `operationName` (unless the source gave one), `graphqlType`, `graphqlErrors`.
+- **Verification:** the JVM tests run each Ktor scenario on the OkHttp, CIO and Java engines with
+  and without Kotlinspect and compare what the app sees; CI starts a stdlib Python echo server
+  (`.github/scripts/ws-echo-server.py`) for the Darwin engine test, the Swift wrapper's tests and a
+  sample UI test of the native socket screens. (A server inside the Swift tests, on the Network
+  framework, never completed a handshake on the simulator; the host server is used instead.)

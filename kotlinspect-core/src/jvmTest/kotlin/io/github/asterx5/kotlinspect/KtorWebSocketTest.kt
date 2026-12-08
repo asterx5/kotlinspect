@@ -11,9 +11,11 @@ import io.ktor.client.engine.cio.CIO
 import io.ktor.client.engine.java.Java
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.cio.webSocketRaw
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.client.request.get
+import io.ktor.client.request.url
 import io.ktor.client.statement.bodyAsText
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
@@ -324,6 +326,25 @@ class KtorWebSocketTest {
         delay(200)
         assertEquals(listOf("ktor"), rt.allRecords().map { it.source }, "the factory's capture is a shadow of Ktor's")
         assertEquals(listOf("R text:hello", "S text:ping", "R text:echo:ping", "S close:1000"), rt.messagesOf(socket.id).map { it.line() })
+    }
+
+    @Test
+    fun rawSessionsAreListedAndEnd() = runBlocking {
+        val rt = runtime()
+        val client = client(CIO, rt)
+        val s = server().socket()
+        var greeting = ""
+        withTimeout(10_000) {
+            client.webSocketRaw(request = { url(s.wsUrl()) }) {
+                greeting = (incoming.receive() as Frame.Text).readText()
+                outgoing.send(Frame.Close(CloseReason(CloseReason.Codes.NORMAL, "")))
+                incoming.receiveCatching()
+            }
+        }
+        assertEquals("hello", greeting)
+        val socket = rt.endedSocket()
+        assertEquals(101, socket.statusCode)
+        assertTrue(socket.state == CallState.Complete.name || socket.state == CallState.Cancelled.name, socket.state)
     }
 
     @Test

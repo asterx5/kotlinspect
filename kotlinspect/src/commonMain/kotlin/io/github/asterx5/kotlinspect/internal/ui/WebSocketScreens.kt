@@ -54,6 +54,7 @@ import io.github.asterx5.kotlinspect.internal.uimodel.directionLabel
 import io.github.asterx5.kotlinspect.internal.uimodel.displayMethod
 import io.github.asterx5.kotlinspect.internal.uimodel.filterMessages
 import io.github.asterx5.kotlinspect.internal.uimodel.messageCounts
+import io.github.asterx5.kotlinspect.internal.uimodel.messagesLabel
 import io.github.asterx5.kotlinspect.internal.uimodel.messagePreview
 import io.github.asterx5.kotlinspect.internal.uimodel.socketStatus
 import io.github.asterx5.kotlinspect.internal.uimodel.sourceLabel
@@ -295,8 +296,8 @@ private fun SocketFacts(r: RecordEntity) {
                 "State" to socketStatus(r),
                 r.closeCode?.let { code -> "Close code" to (closeCodeMeaning(code)?.let { "$code · $it" } ?: code.toString()) },
                 r.closeReason?.let { "Close reason" to it },
-                "Sent" to "${r.messagesSent} messages",
-                "Received" to "${r.messagesReceived} messages",
+                "Sent" to messagesLabel(r.messagesSent),
+                "Received" to messagesLabel(r.messagesReceived),
                 if (r.messagesDropped > 0) "Removed" to "${r.messagesDropped} oldest" else null,
                 "Stored" to formatBytes(r.messageBytes),
                 "Source" to sourceLabel(r.source),

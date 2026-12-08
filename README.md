@@ -23,6 +23,8 @@ Latest: **1.0.0-beta12**. See the [changelog](CHANGELOG.md).
 A network inspector for Kotlin Multiplatform apps that use Ktor (and OkHttp or Retrofit on Android and desktop). Add one dependency and every HTTP call shows up in a floating bubble, a toast, and a full inspector screen on **Android, iOS and Desktop**. It is off in release builds by default.
 
 - **Capture**: method, URL, headers, bodies, status, timing and failures, including in-flight and cancelled calls. Large bodies are truncated, binary bodies are skipped, and streaming responses are passed through untouched.
+- **WebSockets**: every message sent and received, live, with how the connection ended. An open socket rises to the top of the list with each message. See [WebSockets](#websockets).
+- **GraphQL**: operations are recognized automatically and listed by name (`GetUser`, `AddTodo`), with their type; a response with `errors` counts as an error even with status 200. See [GraphQL](#graphql).
 - **Redaction**: `Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie` are hidden by default. You can redact more headers, query parameters or body content.
 - **Sessions**: group calls per launch, under a fixed name, or manually, and tag single requests or whole coroutines.
 - **Storage**: a private Room database with retention by age, count or size, or memory only.
@@ -129,8 +131,60 @@ val retrofit = Retrofit.Builder()
 
   Callbacks OkHttp added after 4.9 are not forwarded to your factory.
 - Using Ktor's OkHttp engine on a client that also has the interceptor? The call is recorded once,
-  as a Ktor call, with OkHttp's details (timings, server address) added to it.
+  as a Ktor call, with OkHttp's details (timings, server address) added to it. The same goes for
+  Ktor WebSockets.
+- WebSockets: open them through `kotlinspectWebSockets()` to record their messages; see
+  [WebSockets](#websockets).
 - In release builds the interceptor and the listener do nothing.
+
+## WebSockets
+
+WebSocket connections are recorded with every message, live. While a socket is open it is listed
+as **OPEN** (green) and moves back to the top of the list each time a message arrives or is sent;
+it does not count as *in flight*. Opening it shows its messages (newest first, with Sent/Received
+filters and search), its handshake, and how it ended (close code and reason). Opening a message
+shows it in full, pretty-printed when it is JSON.
+
+- **Ktor** (every platform): nothing to add. With `KotlinspectPlugin` installed, sessions opened
+  through Ktor's `WebSockets` plugin (`client.webSocket(...)`, `client.webSocketSession(...)`) are
+  recorded. Your session is not changed: Kotlinspect only notes frames as your code sends them and
+  takes them from `incoming` (with `receive`, `for` loops, `consumeEach` or the flow adapters).
+  Frames read with `select` (`onReceive`) are not recorded; raw sessions (`webSocketRaw`) are
+  listed without their messages.
+- **OkHttp** (Android, desktop): open sockets through `kotlinspectWebSockets()`. It works on any
+  `WebSocket.Factory`, so libraries that take one can use it too.
+
+  ```kotlin
+  import io.github.asterx5.kotlinspect.okhttp.kotlinspectWebSockets
+
+  val sockets = okHttpClient.kotlinspectWebSockets()      // .kotlinspectWebSockets("chat") pins a session
+  val ws = sockets.newWebSocket(request, listener)        // use ws as usual
+  ```
+
+  Your listener receives the same socket that `newWebSocket` returned. Sockets opened with plain
+  `newWebSocket` on a client with the interceptor appear as their handshake only.
+- **Swift** (the Swift package): see [WebSocket tasks](#ios-swift).
+- **Anything else**: report messages through `KotlinspectIngest.beginWebSocket(...)`
+  (`@ExperimentalKotlinspectApi`), as the OkHttp and Swift adapters do.
+
+Text messages are stored like bodies: redacted by your body redactors (with a `null` content type)
+and truncated at 32 KB or `maxBodyBytes`, whichever is lower. Binary messages are listed with their
+size. Each connection keeps its newest 1,000 messages; older ones are removed and counted. Sockets
+still open when the app stops are marked *Interrupted* on the next launch. HAR exports include
+WebSockets (open ones too) with Chrome's `_webSocketMessages`, which Chrome DevTools shows when you
+import the file.
+
+## GraphQL
+
+GraphQL calls are recognized whatever made them (Ktor, OkHttp/Retrofit, Apollo, URLSession,
+Alamofire): a POST with a JSON body holding a GraphQL document, an `application/graphql` body, a
+GET with a `query` parameter, an automatic persisted query, or a batch. Nothing to configure.
+
+- The list shows the **operation name** (`operationName`, or the name in the document) instead of
+  the path, with a *GraphQL* tag; the details show the type (query, mutation, subscription).
+- A response with an `errors` array is shown and counted as an error, even with status 200.
+- Only real GraphQL documents count: a JSON body with an ordinary `query` field (a search term,
+  for example) is left alone.
 
 ## Export as HAR
 
@@ -155,6 +209,7 @@ DevTools (drop it on the Network panel), Charles, Proxyman and Insomnia.
   `Kotlinspect.exportHar(listOf(callId))` exports chosen calls. Options: `includeBodies` (default
   true), `includeFailed` (true), `includePending` (false). Exports run off the main thread and never
   throw.
+- WebSockets are exported with their messages (Chrome's `_webSocketMessages`), even while open.
 - A HAR file holds exactly what the inspector shows: redacted headers and query parameters stay
   redacted, and binary bodies are described, not included. To keep secrets out of URLs, add them
   with `redactQueryParameters(...)`.
@@ -301,6 +356,20 @@ let provider = MoyaProvider<API>(session: KotlinspectAlamofire.session())
 Each call is recorded once, with Alamofire's own view of it. (Adding only
 `KotlinspectAlamofire.eventMonitor` to an existing session also works.)
 
+**WebSocket tasks:** URLSession's WebSocket tasks can't be captured automatically, so open them
+through `KotlinspectWebSocket`, which records every message and forwards everything to the task:
+
+```swift
+let socket = URLSession.shared.kotlinspectWebSocket(with: URL(string: "wss://example.com/live")!)
+socket.resume()
+try await socket.send(.string("hello"))
+let reply = try await socket.receive()
+socket.cancel(with: .normalClosure, reason: nil)
+```
+
+`KotlinspectWebSocket(existingTask)` wraps a task you already have (`socket.task` is the task).
+Send and receive through the wrapper: calls made on the task directly are not recorded.
+
 **Sessions, export and logs:**
 
 ```swift
@@ -330,9 +399,9 @@ recorded.
 which doesn't inherit your session's configuration (custom URLCache, cookie storage, timeouts,
 `waitsForConnectivity`). Certificate pinning done in your session delegate is forwarded through the
 authentication challenge; if a pinned host misbehaves, add it to `excludedHosts` or use the
-Alamofire adapter, which observes without re-issuing. Not captured: background sessions,
-WebSocket and stream tasks, `file:` and `data:` URLs, and sessions whose configuration was built
-without `.default` or `.ephemeral`.
+Alamofire adapter, which observes without re-issuing. Not captured automatically: WebSocket tasks
+(use `KotlinspectWebSocket`), background sessions, stream tasks, `file:` and `data:` URLs, and
+sessions whose configuration was built without `.default` or `.ephemeral`.
 
 **Simulators:** the package runs on Apple Silicon simulators and on devices. Intel (x86_64)
 simulators are not supported; a Release build for the simulator needs `ONLY_ACTIVE_ARCH = YES`

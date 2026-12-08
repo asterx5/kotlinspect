@@ -288,6 +288,36 @@ class WebSocketStorageTest {
     }
 
     @Test
+    fun concurrentMessagesOnSeveralSocketsAreAllCounted() = runBlocking {
+        val rt = runtime()
+        val sockets = (1..4).map { open("wss://chat.example.com/s$it") }
+        val threads = sockets.flatMap { ws ->
+            (1..3).map { t -> Thread { repeat(200) { i -> if (i % 2 == 0) ws.sentText("t$t-$i") else ws.receivedText("t$t-$i") } } }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        sockets.forEach { it.closed(1000, null) }
+        eventually("all four sockets to end") { rt.allRecords().count { it.state == CallState.Complete.name } == 4 }
+        rt.allRecords().forEach { r ->
+            assertEquals(300, r.messagesSent, r.path)
+            assertEquals(300, r.messagesReceived, r.path)
+            assertEquals(600, rt.database.messages().count(r.id), r.path)
+        }
+    }
+
+    @Test
+    fun aClosedSocketsToastSaysHowItEnded() = runBlocking {
+        val rt = runtime()
+        val ws = open()
+        ws.closed(4001, "kicked")
+        val socket = rt.endedSocket()
+        val toast = io.github.asterx5.kotlinspect.internal.uimodel.buildToast(1, listOf(socket))!!
+        assertEquals("WS", toast.method)
+        assertEquals("Closed 4001", toast.status)
+        assertTrue(toast.title.startsWith("WS /live · Closed 4001"), toast.title)
+    }
+
+    @Test
     fun invalidAndDisabledSocketsRecordNothing() = runBlocking<Unit> {
         val rt = runtime()
         val invalid = KotlinspectIngest.beginWebSocket(CapturedRequest("GET", "not a url", emptyList(), null, 1), CaptureSource.custom("test"))

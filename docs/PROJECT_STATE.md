@@ -46,6 +46,8 @@ the app uses Compose, with zero setup and zero risk in release builds.
 | HAR export (Compose, UIKit, API) | Done, tested (golden file); Android share checked on the emulator |
 | Kotlin floors: 2.1.20 (Android, desktop), 2.2.0 (iOS, web) | Done: the library builds with Kotlin 2.2.20 (was 2.4.20, which made iOS need 2.4). Verified by the `compat/` apps (2.2.0: desktop, JS and Wasm run, Android builds, Compose overlay in browser apps; 2.1.20: desktop runs, Android builds) and the CI `compat` job (iOS simulator tests and framework links on Kotlin 2.2.0) |
 | Web (js, wasmJs) targets, no-op | Done, tested (Node, JS and Wasm); `webApp` sample checked in a browser |
+| WebSockets (Ktor plugin on every platform, OkHttp `kotlinspectWebSockets()`, Swift `KotlinspectWebSocket`, ingest API), database v4 | Done (2026-12-08). JVM tests on the OkHttp, CIO and Java engines with and without Kotlinspect (same frames either way), OkHttp 4.9.3/4.12.1/5.5.1, Ktor 3.0.0/3.3.1/3.5.2; Darwin engine and the Swift wrapper tested on the simulator in CI against a local echo server; Compose screens checked on the Android emulator; native UIKit screens UI-tested in CI |
+| GraphQL recognition (all sources) | Done (2026-12-08). Detector tests on every platform; capture tests on the JVM; checked on the Android emulator |
 | Swift package for pure iOS apps (`Kotlinspect`; Alamofire adapter in its own package, `swift/KotlinspectAlamofire`, published to `kotlinspect-alamofire`) | Done. Verified by the macOS CI workflow (`ios.yml`): Kotlin tests on the simulator, both packages' tests, interface check, sample UI tests in Debug and Release (inert, no database), Kotlinspect-only apps never fetch Alamofire, the adapter's published form, Alamofire 5.4.0 floor. **Not yet run on a real iPhone** |
 | Old `KotlinspectSwiftUI` package | Removed on `vnext` |
 | Minimum-version dependency floors | Done, verified with an old-toolchain Android app |
@@ -166,7 +168,8 @@ The plugin hooks Ktor's pipelines:
 |---|---|---|
 | `SetupRequest` | request pipeline | Picks up the session from the coroutine context (`withKotlinspectSession`) |
 | `MonitoringHook` | `sendPipeline` Monitoring phase | Wraps the **whole** exchange (engine + receive pipeline). Creates the record (Pending), catches failures (Failed) and cancellation (Cancelled) |
-| `AfterReceiveHook` | `receivePipeline` After phase | Saved bodies (normal calls) are read from Ktor's in-memory copy; streaming bodies get a **tee** channel that passes bytes through and keeps the first N |
+| `AfterReceiveHook` | `receivePipeline` After phase | Saved bodies (normal calls) are read from Ktor's in-memory copy; streaming bodies get a **tee** channel that passes bytes through and keeps the first N. WebSocket handshakes (ws/wss) are recorded without touching the body |
+| `WebSocketSessionHook` | `responsePipeline` After phase | Hands the app a `DefaultClientWebSocketSession` over `RecordingWebSocketSession`, which delegates everything to the original session and only wraps `incoming`, `outgoing` and `send` (by interface delegation, so close, cancel and `invokeOnClose` are the original channels'). The record ends with the session's `closeReason`, or with the call's job for raw sessions |
 | `Send` | `HttpSend` | A rule chain (empty in v1), reserved for mocking/error injection later |
 
 Each redirect hop or retry is recorded separately (each runs the send pipeline).
@@ -186,6 +189,12 @@ only exists from Ktor 3.2). It is kept on purpose to support Ktor 3.0/3.1.
 - On start: marks calls left Pending by a killed process as Cancelled ("Interrupted"), drops
   in-memory-only sessions, resolves the current session, applies retention.
 - Retention runs again ~1.5 s after calls finish (debounced).
+- Computes columns no capture source provides (GraphQL type, name and error count; WebSocket
+  counters) and puts them back on every write, since sources write whole record snapshots.
+- WebSocket messages are queued on the loop and written every 100 ms with the record's counters,
+  so a busy socket costs at most ten writes a second. Each socket keeps its newest 1,000 messages.
+  If its record was cleared while open, the socket is recorded again from the next message; if its
+  session was deleted, it is no longer recorded.
 
 ### 6.4 Sessions
 
@@ -196,14 +205,19 @@ only exists from Ktor 3.2). It is kept on purpose to support Ktor 3.0/3.1.
 
 ### 6.5 Storage (Room, `kotlinspect.db`)
 
-- Tables: `records` (one row per call: generic columns + HTTP columns + HAR-style timing),
-  `sessions`, `kv` (active session).
+- Tables: `records` (one row per call or WebSocket: generic columns + HTTP columns + HAR-style
+  timing + WebSocket counters + GraphQL details), `ws_messages` (WebSocket messages; foreign key to
+  `records` with `ON DELETE CASCADE`, which Room turns on with `PRAGMA foreign_keys`), `sessions`,
+  `kv` (active session), `logs`.
+- Lists sort by `COALESCE(lastActivityAt, startedAt)`: a WebSocket rises with each message; calls
+  never set `lastActivityAt`.
 - Driver: Android framework SQLite; bundled SQLite on JVM and iOS.
 - Location: Android app `databases/`; iOS `Application Support/Kotlinspect/`; desktop
   `~/.kotlinspect/<desktopAppName or main class>/`. `InMemoryOnly` retention uses no file.
 - The inspector list reads a **summary projection** (no headers/bodies); the bubble uses **one
   aggregate query**. This was the main fix for an earlier sluggish inspector.
-- Schema exported to `kotlinspect-core/schemas/`. Migrations: destructive fallback (it is debug data).
+- Schema exported to `kotlinspect-core/schemas/`. Migrations: auto-migrations 1→2→3→4, each tested
+  from a database built from the exported schema (`MigrationTest`, `MigrationV3Test`, `MigrationV4Test`).
 
 ### 6.6 Retention
 
@@ -379,6 +393,12 @@ The Compose module has no automated tests.
 | PureLogicTest | endpoint keys, fingerprints, content types, buffers, retention codec, JSON, cURL, toasts, filters |
 | LogTest | log storage order, Kotlog end to end, clear/delete with the session, trimming, disabled, bubble counts |
 | MigrationTest | a version-1 database (built from the exported schema) opens as version 2 with its data |
+| MigrationV4Test | a version-3 database opens as version 4: data kept, new columns defaulted, messages cascade |
+| KtorWebSocketTest | Ktor WebSockets on OkHttp, CIO and Java engines against a real server, with and without the plugin: same frames, recorded messages in order, close codes (client, server), session form with iteration and flows, refused handshake, cancellation, Ktor on OkHttp with the interceptor or the WebSocket factory recorded once, disabled plugin untouched |
+| OkHttpWebSocketTest | `kotlinspectWebSockets()`: conversation, the listener gets the returned socket, interceptor + factory recorded once, interceptor alone, server close, refused handshake, cancel, session tag, disabled |
+| WebSocketStorageTest | list order by activity, counts (not in flight, not in the average), redaction and truncation, nothing after the end, the 1,000-message cap, clearing or deleting the session while open, retention and cascade, interrupted on relaunch, HAR `_webSocketMessages` |
+| GraphQlTest (common) / GraphQlCaptureTest | detection (documents, names, types, fragments, strings, comments, GET, persisted, batches, look-alikes), error counts, Ktor and ingest records |
+| DarwinWebSocketTest (iOS, CI) | Ktor's Darwin engine against the CI echo server, with and without the plugin |
 | KotlogTest (kotlog) | levels, layers, console text, sinks, sink failures swallowed |
 
 **ABI:** `./gradlew checkLegacyAbi` for all three modules (the Kotlin 2.2 task name).
@@ -482,8 +502,14 @@ verified on the GitHub-login Central account.
 - iOS and web apps need Kotlin 2.2.0+ (klibs built by Kotlin 2.2.20, `abi_version=2.2.0`); Android
   and desktop need 2.1.20+. Going lower for iOS would mean building with Kotlin 2.1 and AGP 8.
 - On web Kotlinspect is a no-op (no capture, storage or UI).
-- Released versions (beta12) capture Ktor only. `vnext` adds OkHttp/Retrofit (Android, desktop)
-  and URLSession/Alamofire (Swift package).
+- Released versions (beta12) capture Ktor only. `vnext` adds OkHttp/Retrofit (Android, desktop),
+  URLSession/Alamofire (Swift package), WebSockets and GraphQL labels.
+- WebSockets: Ktor messages are recorded when the app sends them and takes them from `incoming`
+  (not on arrival, and not when read with `select`); raw sessions are listed without messages.
+  OkHttp sockets need `kotlinspectWebSockets()`, URLSession tasks `KotlinspectWebSocket` (not
+  automatic). Binary messages are stored as a size only. Pings and pongs are not listed.
+- `kotlinspect-core/api/android/kotlinspect-core.api` is no longer checked: KGP 2.2's
+  `checkLegacyAbi` covers the JVM and klib dumps only, so that file is stale since the move to 2.2.
 - The Swift package's simulator slice is arm64 only (no Intel Mac simulators).
 - Swift needs the app framework to `export` `kotlinspect-core` (and `kotlog` to call `Kotlog`).
 - Native iOS log filter menus close after each pick (keeping them open needs iOS 16).
@@ -553,8 +579,9 @@ Suggested order:
    - `kotlinspect-no-op` artifact for `releaseImplementation`, so the code is not shipped in release APKs.
    - An Android-only test app.
 4. **v2 features** (hooks already exist): mocking and error injection (rule chain), HAR import
-   (export is done on `vnext`), duplicate-call warnings and session diff (endpoint key + fingerprint),
-   WebSocket/GraphQL sources (record SPI).
+   (export is done on `vnext`), duplicate-call warnings and session diff (endpoint key + fingerprint).
+   WebSockets and GraphQL: done on `vnext`. Possible follow-ups: SSE events as messages, GraphQL
+   operations inside graphql-ws messages, binary message previews, Alamofire's WebSocketRequest.
 5. **Web targets:** done as a no-op (`vnext`). Real capture on web (fetch/XHR, in-memory store and
    the Compose UI) is a possible later step.
 6. Out-of-scope items from the original v1 scope, still open: Android system notifications,

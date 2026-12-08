@@ -227,6 +227,10 @@ public fun closeCodeMeaning(code: Int): String? = when (code) {
 @InternalKotlinspectApi
 public fun messageCounts(sent: Int, received: Int): String = "↑ $sent  ↓ $received"
 
+/** "1 message", "3 messages". */
+@InternalKotlinspectApi
+public fun messagesLabel(count: Int): String = if (count == 1) "1 message" else "$count messages"
+
 /** "GraphQL query", "GraphQL mutation"…, or null for other calls. */
 @InternalKotlinspectApi
 public fun graphqlLabel(type: String?): String? = when (type) {

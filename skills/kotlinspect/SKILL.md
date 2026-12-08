@@ -98,7 +98,20 @@ val client = OkHttpClient.Builder()
     .build()
 ```
 
-Calls through Ktor's OkHttp engine on a client that also has the interceptor are recorded once. That is the whole setup: on Android the library's manifest captures the app context
+Calls through Ktor's OkHttp engine on a client that also has the interceptor are recorded once.
+
+WebSockets: Ktor WebSockets are recorded by the plugin with nothing more to add. For OkHttp
+sockets, open them through the wrapper (works on any `WebSocket.Factory`):
+
+```kotlin
+import io.github.asterx5.kotlinspect.okhttp.kotlinspectWebSockets
+
+val ws = okHttpClient.kotlinspectWebSockets().newWebSocket(request, listener)
+```
+
+GraphQL calls need nothing: they are recognized and listed by operation name.
+
+That is the whole setup: on Android the library's manifest captures the app context
 by itself, and the bubble appears automatically on Android, iOS and desktop. There is no
 `init` call to add.
 

@@ -23,6 +23,7 @@ import io.github.asterx5.kotlinspect.internal.uimodel.filterMessages
 import io.github.asterx5.kotlinspect.internal.uimodel.graphqlLabel
 import io.github.asterx5.kotlinspect.internal.uimodel.isWebSocket
 import io.github.asterx5.kotlinspect.internal.uimodel.messageCounts
+import io.github.asterx5.kotlinspect.internal.uimodel.messagesLabel
 import io.github.asterx5.kotlinspect.internal.uimodel.messagePreview
 import io.github.asterx5.kotlinspect.internal.uimodel.socketStatus
 import io.github.asterx5.kotlinspect.internal.db.MessageDirections
@@ -1002,8 +1003,8 @@ internal class NativeInspector(
             r.completedAt?.let { "Ended" to formatTimestamp(it) },
             r.closeCode?.let { "Close code" to it.toString() },
             r.closeReason?.let { "Close reason" to it },
-            "Sent" to "${r.messagesSent} messages",
-            "Received" to "${r.messagesReceived} messages",
+            "Sent" to messagesLabel(r.messagesSent),
+            "Received" to messagesLabel(r.messagesReceived),
             if (r.messagesDropped > 0) "Removed" to "${r.messagesDropped} oldest" else null,
             "Stored" to formatBytes(r.messageBytes),
             "Source" to sourceLabel(r.source),

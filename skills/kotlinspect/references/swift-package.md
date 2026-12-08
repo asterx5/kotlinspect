@@ -34,7 +34,19 @@ let session = KotlinspectAlamofire.session()   // pass the app's configuration, 
 let provider = MoyaProvider<API>(session: KotlinspectAlamofire.session())
 ```
 
-## 4. Optional
+## 4. WebSocket tasks
+
+URLSession WebSocket tasks are not captured automatically. Where the app creates one, open it
+through the wrapper and send and receive with the wrapper (it forwards to the task):
+
+```swift
+let socket = session.kotlinspectWebSocket(with: url)   // or KotlinspectWebSocket(existingTask)
+socket.resume()
+try await socket.send(.string("hello"))
+let reply = try await socket.receive()
+```
+
+## 5. Optional
 
 - Sessions: `Kotlinspect.startSession("Checkout")`, `request.kotlinspectSession(id)`.
 - SwiftUI: `.kotlinspectOverlay()` to place the bubble, `KotlinspectInspectorView()` to embed the
