@@ -25,9 +25,20 @@ extension URLRequest {
 @objc(KotlinspectURLProtocol)
 final class KotlinspectURLProtocol: URLProtocol {
 
+    /// WebSocket and stream tasks must never be taken over: URLSession hands their handshake to the
+    /// protocol as an ordinary http(s) request, and re-issuing it as a data task breaks the
+    /// connection ("The network connection was lost"). Record WebSockets with KotlinspectWebSocket.
+    override class func canInit(with task: URLSessionTask) -> Bool {
+        if task is URLSessionWebSocketTask || task is URLSessionStreamTask { return false }
+        guard let request = task.currentRequest ?? task.originalRequest else { return false }
+        return canInit(with: request)
+    }
+
     override class func canInit(with request: URLRequest) -> Bool {
         guard let url = request.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
         if URLProtocol.property(forKey: RequestKeys.handled, in: request) != nil { return false }
+        // A WebSocket handshake reaching here without its task (belt and braces).
+        if request.value(forHTTPHeaderField: "Upgrade")?.lowercased() == "websocket" { return false }
         let configuration = Kotlinspect.configuration
         guard configuration.captureURLSession, KSBridge.shared.isEnabled else { return false }
         if let host = url.host?.lowercased(), configuration.excludedHosts.contains(where: { $0.lowercased() == host }) { return false }

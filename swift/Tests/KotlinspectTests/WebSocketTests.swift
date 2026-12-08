@@ -82,6 +82,20 @@ final class WebSocketTests: XCTestCase {
         XCTAssertNil(entry?["_error"], "a close is not an error")
     }
 
+    /// The automatic capture must leave WebSocket tasks alone (it used to take over their
+    /// handshake as an http request, which broke the connection).
+    func testPlainWebSocketTasksStillWorkOnCapturedSessions() async throws {
+        for session in [URLSession.shared, URLSession(configuration: .default), URLSession(configuration: .ephemeral)] {
+            let task = session.webSocketTask(with: url("case=plain"))
+            task.resume()
+            let greeting = try await withCheckedThrowingContinuation { (c: CheckedContinuation<URLSessionWebSocketTask.Message, Error>) in
+                task.receive { c.resume(with: $0) }
+            }
+            XCTAssertEqual(text(greeting), "hello")
+            task.cancel(with: .normalClosure, reason: nil)
+        }
+    }
+
     func testWrapperForwardsToTheTask() async throws {
         let task = URLSession(configuration: .default).webSocketTask(with: url("case=forward"))
         let socket = KotlinspectWebSocket(task)
