@@ -32,6 +32,16 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # The WebSocket tests (Ktor's Darwin engine on the simulator, the sample's UI test) talk to
+      # this local echo server; the simulator shares the host's 127.0.0.1.
+      - name: Start the WebSocket echo server
+        run: |
+          mkdir -p build/logs
+          nohup python3 .github/scripts/ws-echo-server.py 8765 > build/logs/ws-echo.log 2>&1 &
+          for i in $(seq 1 20); do nc -z 127.0.0.1 8765 && break; sleep 0.5; done
+          nc -z 127.0.0.1 8765 || { echo "::error::The WebSocket echo server did not start"; cat build/logs/ws-echo.log; exit 1; }
+          echo "::notice title=WebSocket echo server::ws://127.0.0.1:8765"
+
       - name: Kotlin tests on the iOS simulator
         run: $STEP kotlin-ios-tests ./gradlew :kotlinspect-core:iosSimulatorArm64Test :kotlog:iosSimulatorArm64Test --console=plain
 

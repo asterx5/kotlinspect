@@ -54,6 +54,19 @@ abstract interface io.github.asterx5.kotlinspect/CaptureHandle { // io.github.as
     abstract fun responseReceived(io.github.asterx5.kotlinspect/CapturedResponse) // io.github.asterx5.kotlinspect/CaptureHandle.responseReceived|responseReceived(io.github.asterx5.kotlinspect.CapturedResponse){}[0]
 }
 
+abstract interface io.github.asterx5.kotlinspect/WebSocketCaptureHandle { // io.github.asterx5.kotlinspect/WebSocketCaptureHandle|null[0]
+    abstract fun cancelled() // io.github.asterx5.kotlinspect/WebSocketCaptureHandle.cancelled|cancelled(){}[0]
+    abstract fun closed(kotlin/Int?, kotlin/String?) // io.github.asterx5.kotlinspect/WebSocketCaptureHandle.closed|closed(kotlin.Int?;kotlin.String?){}[0]
+    abstract fun failed(kotlin/String, io.github.asterx5.kotlinspect/CapturedResponse? = ...) // io.github.asterx5.kotlinspect/WebSocketCaptureHandle.failed|failed(kotlin.String;io.github.asterx5.kotlinspect.CapturedResponse?){}[0]
+    abstract fun opened(io.github.asterx5.kotlinspect/CapturedResponse) // io.github.asterx5.kotlinspect/WebSocketCaptureHandle.opened|opened(io.github.asterx5.kotlinspect.CapturedResponse){}[0]
+    abstract fun receivedBinary(kotlin/Long) // io.github.asterx5.kotlinspect/WebSocketCaptureHandle.receivedBinary|receivedBinary(kotlin.Long){}[0]
+    abstract fun receivedClose(kotlin/Int, kotlin/String?) // io.github.asterx5.kotlinspect/WebSocketCaptureHandle.receivedClose|receivedClose(kotlin.Int;kotlin.String?){}[0]
+    abstract fun receivedText(kotlin/String) // io.github.asterx5.kotlinspect/WebSocketCaptureHandle.receivedText|receivedText(kotlin.String){}[0]
+    abstract fun sentBinary(kotlin/Long) // io.github.asterx5.kotlinspect/WebSocketCaptureHandle.sentBinary|sentBinary(kotlin.Long){}[0]
+    abstract fun sentClose(kotlin/Int, kotlin/String?) // io.github.asterx5.kotlinspect/WebSocketCaptureHandle.sentClose|sentClose(kotlin.Int;kotlin.String?){}[0]
+    abstract fun sentText(kotlin/String) // io.github.asterx5.kotlinspect/WebSocketCaptureHandle.sentText|sentText(kotlin.String){}[0]
+}
+
 sealed interface io.github.asterx5.kotlinspect/HarExportResult { // io.github.asterx5.kotlinspect/HarExportResult|null[0]
     final class Failure : io.github.asterx5.kotlinspect/HarExportResult { // io.github.asterx5.kotlinspect/HarExportResult.Failure|null[0]
         constructor <init>(kotlin/String) // io.github.asterx5.kotlinspect/HarExportResult.Failure.<init>|<init>(kotlin.String){}[0]
@@ -448,6 +461,7 @@ final object io.github.asterx5.kotlinspect/KotlinspectIngest { // io.github.aste
         final fun <get-maxBodyBytes>(): kotlin/Int // io.github.asterx5.kotlinspect/KotlinspectIngest.maxBodyBytes.<get-maxBodyBytes>|<get-maxBodyBytes>(){}[0]
 
     final fun begin(io.github.asterx5.kotlinspect/CapturedRequest, io.github.asterx5.kotlinspect/CaptureSource, kotlin/String? = ..., kotlin/String? = ...): io.github.asterx5.kotlinspect/CaptureHandle // io.github.asterx5.kotlinspect/KotlinspectIngest.begin|begin(io.github.asterx5.kotlinspect.CapturedRequest;io.github.asterx5.kotlinspect.CaptureSource;kotlin.String?;kotlin.String?){}[0]
+    final fun beginWebSocket(io.github.asterx5.kotlinspect/CapturedRequest, io.github.asterx5.kotlinspect/CaptureSource, kotlin/String? = ...): io.github.asterx5.kotlinspect/WebSocketCaptureHandle // io.github.asterx5.kotlinspect/KotlinspectIngest.beginWebSocket|beginWebSocket(io.github.asterx5.kotlinspect.CapturedRequest;io.github.asterx5.kotlinspect.CaptureSource;kotlin.String?){}[0]
 }
 
 final val io.github.asterx5.kotlinspect/KotlinspectPlugin // io.github.asterx5.kotlinspect/KotlinspectPlugin|{}KotlinspectPlugin[0]
@@ -540,6 +554,20 @@ final class io.github.asterx5.kotlinspect/KSSession { // io.github.asterx5.kotli
 }
 
 // Targets: [ios]
+final class io.github.asterx5.kotlinspect/KSWebSocketHandle { // io.github.asterx5.kotlinspect/KSWebSocketHandle|null[0]
+    final fun cancelled() // io.github.asterx5.kotlinspect/KSWebSocketHandle.cancelled|cancelled(){}[0]
+    final fun closed(kotlin/Int, kotlin/String?) // io.github.asterx5.kotlinspect/KSWebSocketHandle.closed|closed(kotlin.Int;kotlin.String?){}[0]
+    final fun failed(kotlin/String, kotlin/Int, kotlin.collections/List<kotlin/String>, kotlin.collections/List<kotlin/String>) // io.github.asterx5.kotlinspect/KSWebSocketHandle.failed|failed(kotlin.String;kotlin.Int;kotlin.collections.List<kotlin.String>;kotlin.collections.List<kotlin.String>){}[0]
+    final fun opened(kotlin/Int, kotlin/String?, kotlin.collections/List<kotlin/String>, kotlin.collections/List<kotlin/String>, kotlin/String?) // io.github.asterx5.kotlinspect/KSWebSocketHandle.opened|opened(kotlin.Int;kotlin.String?;kotlin.collections.List<kotlin.String>;kotlin.collections.List<kotlin.String>;kotlin.String?){}[0]
+    final fun receivedBinary(kotlin/Long) // io.github.asterx5.kotlinspect/KSWebSocketHandle.receivedBinary|receivedBinary(kotlin.Long){}[0]
+    final fun receivedClose(kotlin/Int, kotlin/String?) // io.github.asterx5.kotlinspect/KSWebSocketHandle.receivedClose|receivedClose(kotlin.Int;kotlin.String?){}[0]
+    final fun receivedText(kotlin/String) // io.github.asterx5.kotlinspect/KSWebSocketHandle.receivedText|receivedText(kotlin.String){}[0]
+    final fun sentBinary(kotlin/Long) // io.github.asterx5.kotlinspect/KSWebSocketHandle.sentBinary|sentBinary(kotlin.Long){}[0]
+    final fun sentClose(kotlin/Int, kotlin/String?) // io.github.asterx5.kotlinspect/KSWebSocketHandle.sentClose|sentClose(kotlin.Int;kotlin.String?){}[0]
+    final fun sentText(kotlin/String) // io.github.asterx5.kotlinspect/KSWebSocketHandle.sentText|sentText(kotlin.String){}[0]
+}
+
+// Targets: [ios]
 final object io.github.asterx5.kotlinspect/KotlinspectSwiftBridge { // io.github.asterx5.kotlinspect/KotlinspectSwiftBridge|null[0]
     final val isEnabled // io.github.asterx5.kotlinspect/KotlinspectSwiftBridge.isEnabled|{}isEnabled[0]
         final fun <get-isEnabled>(): kotlin/Boolean // io.github.asterx5.kotlinspect/KotlinspectSwiftBridge.isEnabled.<get-isEnabled>|<get-isEnabled>(){}[0]
@@ -549,6 +577,7 @@ final object io.github.asterx5.kotlinspect/KotlinspectSwiftBridge { // io.github
     final fun activateSession(kotlin/String) // io.github.asterx5.kotlinspect/KotlinspectSwiftBridge.activateSession|activateSession(kotlin.String){}[0]
     final fun activeSessionId(): kotlin/String // io.github.asterx5.kotlinspect/KotlinspectSwiftBridge.activeSessionId|activeSessionId(){}[0]
     final fun begin(kotlin/String, kotlin/String, kotlin.collections/List<kotlin/String>, kotlin.collections/List<kotlin/String>, platform.Foundation/NSData?, kotlin/Long, kotlin/String?, kotlin/String?, kotlin/Long, kotlin/String, kotlin/String?): io.github.asterx5.kotlinspect/KSCaptureHandle // io.github.asterx5.kotlinspect/KotlinspectSwiftBridge.begin|begin(kotlin.String;kotlin.String;kotlin.collections.List<kotlin.String>;kotlin.collections.List<kotlin.String>;platform.Foundation.NSData?;kotlin.Long;kotlin.String?;kotlin.String?;kotlin.Long;kotlin.String;kotlin.String?){}[0]
+    final fun beginWebSocket(kotlin/String, kotlin.collections/List<kotlin/String>, kotlin.collections/List<kotlin/String>, kotlin/Long, kotlin/String, kotlin/String?): io.github.asterx5.kotlinspect/KSWebSocketHandle // io.github.asterx5.kotlinspect/KotlinspectSwiftBridge.beginWebSocket|beginWebSocket(kotlin.String;kotlin.collections.List<kotlin.String>;kotlin.collections.List<kotlin.String>;kotlin.Long;kotlin.String;kotlin.String?){}[0]
     final fun clearSession(kotlin/String) // io.github.asterx5.kotlinspect/KotlinspectSwiftBridge.clearSession|clearSession(kotlin.String){}[0]
     final fun exportHar(kotlin/String?, kotlin/Boolean, kotlin/Boolean, kotlin/Boolean, kotlin/Function2<kotlin/String?, kotlin/String?, kotlin/Unit>) // io.github.asterx5.kotlinspect/KotlinspectSwiftBridge.exportHar|exportHar(kotlin.String?;kotlin.Boolean;kotlin.Boolean;kotlin.Boolean;kotlin.Function2<kotlin.String?,kotlin.String?,kotlin.Unit>){}[0]
     final fun hideOverlay() // io.github.asterx5.kotlinspect/KotlinspectSwiftBridge.hideOverlay|hideOverlay(){}[0]

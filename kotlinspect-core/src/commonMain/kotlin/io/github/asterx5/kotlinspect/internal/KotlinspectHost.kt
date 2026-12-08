@@ -3,6 +3,8 @@ package io.github.asterx5.kotlinspect.internal
 import io.github.asterx5.kotlinspect.InternalKotlinspectApi
 import io.github.asterx5.kotlinspect.internal.db.CallCounts
 import io.github.asterx5.kotlinspect.internal.db.LogEntity
+import io.github.asterx5.kotlinspect.internal.db.MessageEntity
+import io.github.asterx5.kotlinspect.internal.db.MessageSummary
 import io.github.asterx5.kotlinspect.internal.db.RecordEntity
 import io.github.asterx5.kotlinspect.internal.db.RecordSummary
 import io.github.asterx5.kotlinspect.internal.db.SessionCount
@@ -104,6 +106,12 @@ public class KotlinspectHost internal constructor(internal val runtime: Kotlinsp
     public fun summaries(sessionId: String): Flow<List<RecordSummary>> = runtime.database.records().observeSummaries(sessionId)
     public fun record(recordId: String): Flow<RecordEntity?> = runtime.database.records().observe(recordId)
     public fun logs(sessionId: String): Flow<List<LogEntity>> = runtime.database.logs().observeSession(sessionId)
+
+    /** A WebSocket's messages, newest first, with previews instead of full payloads. */
+    public fun messages(recordId: String): Flow<List<MessageSummary>> = runtime.database.messages().observeForRecord(recordId)
+
+    /** One message in full. */
+    public fun message(messageId: Long): Flow<MessageEntity?> = runtime.database.messages().observe(messageId)
     public fun logCount(sessionId: String): Flow<Int> = runtime.database.logs().observeCount(sessionId)
 
     /** Whether the bubble shows the log count badge. */

@@ -8,6 +8,7 @@ import io.github.asterx5.kotlinspect.HarExportOptions
 import io.github.asterx5.kotlinspect.HarExportResult
 import io.github.asterx5.kotlinspect.internal.BuildInfo
 import io.github.asterx5.kotlinspect.internal.KotlinspectRuntime
+import io.github.asterx5.kotlinspect.internal.db.KIND_WEBSOCKET
 import io.github.asterx5.kotlinspect.internal.db.RecordEntity
 import io.github.asterx5.kotlinspect.internal.localTime
 import kotlinx.coroutines.CancellationException
@@ -94,7 +95,8 @@ internal object HarExporter {
             is HarSelection.Records -> {
                 val records = selection.recordIds.distinct().chunked(500)
                     .flatMap { db.records().byIds(it) }
-                    .filter { it.state in states }
+                    // Open WebSockets are exported with their messages so far.
+                    .filter { it.state in states || (it.kind == KIND_WEBSOCKET && it.state == CallState.Pending.name) }
                     .sortedWith(compareBy<RecordEntity> { it.startedAt }.thenBy { it.id })
                 if (records.isEmpty()) return HarExportResult.Failure("No calls to export")
                 slug = if (records.size == 1) slug(records[0].endpointKey ?: records[0].path, "call") else "calls"
@@ -118,8 +120,9 @@ internal object HarExporter {
             json.name("creator").beginObject().field("name", "Kotlinspect").field("version", BuildInfo.VERSION).endObject()
             json.name("entries").beginArray()
 
-            fun write(r: RecordEntity) {
-                HarEntries.write(json, r, options.includeBodies)
+            suspend fun write(r: RecordEntity) {
+                val messages = if (r.kind == KIND_WEBSOCKET) db.messages().forRecord(r.id) else emptyList()
+                HarEntries.write(json, r, options.includeBodies, messages)
                 earliest[r.sessionId] = minOf(earliest[r.sessionId] ?: Long.MAX_VALUE, r.startedAt)
                 written++
                 onProgress?.invoke(written, total)
@@ -134,13 +137,13 @@ internal object HarExporter {
                         val page = db.records().harPage(selection.sessionId, states, afterStart, afterId, PAGE_SIZE)
                         pagesRead++
                         if (page.isEmpty()) break
-                        page.forEach(::write)
+                        for (r in page) write(r)
                         afterStart = page.last().startedAt
                         afterId = page.last().id
                         if (page.size < PAGE_SIZE) break
                     }
                 }
-                is HarSelection.Records -> preloaded.orEmpty().forEach(::write)
+                is HarSelection.Records -> for (r in preloaded.orEmpty()) write(r)
             }
             json.endArray()
 

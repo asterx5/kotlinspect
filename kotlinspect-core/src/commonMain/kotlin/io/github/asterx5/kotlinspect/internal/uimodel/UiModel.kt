@@ -4,9 +4,14 @@ import io.github.asterx5.kotlinspect.CallState
 import io.github.asterx5.kotlinspect.InternalKotlinspectApi
 import io.github.asterx5.kotlinspect.internal.KotlinspectRuntime
 import io.github.asterx5.kotlinspect.internal.callState
+import io.github.asterx5.kotlinspect.internal.db.KIND_WEBSOCKET
 import io.github.asterx5.kotlinspect.internal.db.LogEntity
+import io.github.asterx5.kotlinspect.internal.db.MessageDirections
+import io.github.asterx5.kotlinspect.internal.db.MessageSummary
+import io.github.asterx5.kotlinspect.internal.db.MessageTypes
 import io.github.asterx5.kotlinspect.internal.db.RecordEntity
 import io.github.asterx5.kotlinspect.internal.db.RecordSummary
+import io.github.asterx5.kotlinspect.internal.formatBytes
 import io.github.asterx5.kotlinspect.internal.formatDuration
 import io.github.asterx5.kotlinspect.internal.isError
 import io.github.asterx5.kotlinspect.internal.toCall
@@ -40,20 +45,38 @@ public enum class StatusFilter(public val label: String) {
     }
 }
 
+/** [method] matches [RecordSummary.displayMethod], so "WS" filters WebSockets. */
 @InternalKotlinspectApi
 public fun filterRecords(records: List<RecordSummary>, query: String, status: StatusFilter, method: String?): List<RecordSummary> {
     val q = query.trim()
     return records.filter { r ->
         status.matches(r) &&
-            (method == null || r.method.equals(method, ignoreCase = true)) &&
-            (q.isEmpty() || r.url.contains(q, ignoreCase = true) || r.method.contains(q, ignoreCase = true) ||
-                r.statusCode?.toString()?.contains(q) == true)
+            (method == null || r.displayMethod.equals(method, ignoreCase = true)) &&
+            (q.isEmpty() || r.url.contains(q, ignoreCase = true) || r.displayMethod.contains(q, ignoreCase = true) ||
+                r.statusCode?.toString()?.contains(q) == true || r.operationName?.contains(q, ignoreCase = true) == true)
     }
 }
 
 /** Order for method filters: the common ones first, then any others alphabetically. */
 @InternalKotlinspectApi
-public val COMMON_METHODS: List<String> = listOf("GET", "POST", "PUT", "PATCH", "DELETE")
+public val COMMON_METHODS: List<String> = listOf("GET", "POST", "PUT", "PATCH", "DELETE", WEBSOCKET_METHOD)
+
+/** What lists show in place of a WebSocket's handshake method. */
+@InternalKotlinspectApi
+public const val WEBSOCKET_METHOD: String = "WS"
+
+@InternalKotlinspectApi
+public val RecordSummary.isWebSocket: Boolean get() = kind == KIND_WEBSOCKET
+
+@InternalKotlinspectApi
+public val RecordEntity.isWebSocket: Boolean get() = kind == KIND_WEBSOCKET
+
+/** The method badge: "WS" for WebSockets, the HTTP method otherwise. */
+@InternalKotlinspectApi
+public val RecordSummary.displayMethod: String get() = if (isWebSocket) WEBSOCKET_METHOD else method
+
+@InternalKotlinspectApi
+public val RecordEntity.displayMethod: String get() = if (isWebSocket) WEBSOCKET_METHOD else method
 
 /** The methods present in a session, in filter order. */
 @InternalKotlinspectApi
@@ -85,8 +108,8 @@ public fun buildToast(id: Long, records: List<RecordEntity>): ToastMessage? {
     if (records.isEmpty()) return null
     val last = records.last()
     fun line(r: RecordEntity): String {
-        val status = r.statusCode?.toString() ?: r.state.uppercase()
-        return "${r.method} ${r.path} · $status · ${formatDuration(r.durationMs)}"
+        val status = if (r.isWebSocket) socketStatus(r) else r.statusCode?.toString() ?: r.state.uppercase()
+        return "${r.displayMethod} ${r.path} · $status · ${formatDuration(r.durationMs)}"
     }
     if (records.size == 1) {
         return ToastMessage(
@@ -94,8 +117,8 @@ public fun buildToast(id: Long, records: List<RecordEntity>): ToastMessage? {
             title = line(last),
             subtitle = null,
             isError = last.isError,
-            method = last.method,
-            status = last.statusCode?.toString() ?: last.state.uppercase(),
+            method = last.displayMethod,
+            status = if (last.isWebSocket) socketStatus(last) else last.statusCode?.toString() ?: last.state.uppercase(),
         )
     }
     val errors = records.count { it.isError }
@@ -159,6 +182,99 @@ public class ToastController internal constructor(private val runtime: Kotlinspe
         scope.cancel()
     }
 }
+
+// region WebSockets and GraphQL
+
+/** A WebSocket's state in a word or two: "Open", "Closed 1000", "Failed", "Cancelled". */
+@InternalKotlinspectApi
+public fun socketStatus(state: CallState, closeCode: Int?): String = when (state) {
+    CallState.Pending -> "Open"
+    CallState.Complete -> if (closeCode != null) "Closed $closeCode" else "Closed"
+    CallState.Failed -> "Failed"
+    CallState.Cancelled -> "Cancelled"
+}
+
+@InternalKotlinspectApi
+public fun socketStatus(r: RecordEntity): String = socketStatus(r.callState, r.closeCode)
+
+@InternalKotlinspectApi
+public fun socketStatus(r: RecordSummary): String = socketStatus(r.callState, r.closeCode)
+
+/** The meaning of a WebSocket close code (RFC 6455 and the IANA registry), or null if unassigned. */
+@InternalKotlinspectApi
+public fun closeCodeMeaning(code: Int): String? = when (code) {
+    1000 -> "Normal closure"
+    1001 -> "Going away"
+    1002 -> "Protocol error"
+    1003 -> "Unsupported data"
+    1005 -> "No status received"
+    1006 -> "Abnormal closure"
+    1007 -> "Invalid payload"
+    1008 -> "Policy violation"
+    1009 -> "Message too big"
+    1010 -> "Missing extension"
+    1011 -> "Server error"
+    1012 -> "Service restart"
+    1013 -> "Try again later"
+    1014 -> "Bad gateway"
+    1015 -> "TLS handshake failure"
+    in 3000..3999 -> "Library or framework code"
+    in 4000..4999 -> "Application code"
+    else -> null
+}
+
+/** "↑ 12  ↓ 30": messages sent and received. */
+@InternalKotlinspectApi
+public fun messageCounts(sent: Int, received: Int): String = "↑ $sent  ↓ $received"
+
+/** "GraphQL query", "GraphQL mutation"…, or null for other calls. */
+@InternalKotlinspectApi
+public fun graphqlLabel(type: String?): String? = when (type) {
+    null -> null
+    "persisted" -> "GraphQL persisted query"
+    else -> "GraphQL $type"
+}
+
+@InternalKotlinspectApi
+public enum class MessageFilter(public val label: String) {
+    All("All"), Sent("Sent"), Received("Received");
+
+    public fun matches(m: MessageSummary): Boolean = when (this) {
+        All -> true
+        Sent -> m.direction == MessageDirections.SENT
+        Received -> m.direction == MessageDirections.RECEIVED
+    }
+}
+
+@InternalKotlinspectApi
+public fun filterMessages(messages: List<MessageSummary>, query: String, filter: MessageFilter): List<MessageSummary> {
+    val q = query.trim()
+    return messages.filter { m -> filter.matches(m) && (q.isEmpty() || m.preview?.contains(q, ignoreCase = true) == true) }
+}
+
+/** One line describing a message: its text, or what it was ("Binary · 2.1 KB", "Close 1000 · bye"). */
+@InternalKotlinspectApi
+public fun messagePreview(type: String, preview: String?, size: Long, closeCode: Int?): String = when (type) {
+    MessageTypes.BINARY -> "Binary message · ${formatBytes(size)}"
+    MessageTypes.CLOSE -> buildString {
+        append("Close")
+        if (closeCode != null) {
+            append(' ').append(closeCode)
+            closeCodeMeaning(closeCode)?.let { append(" (").append(it).append(')') }
+        }
+        if (!preview.isNullOrEmpty()) append(" · ").append(preview)
+    }
+    else -> preview?.replace('\n', ' ')?.replace('\r', ' ').orEmpty().ifEmpty { "(empty)" }
+}
+
+@InternalKotlinspectApi
+public fun messagePreview(m: MessageSummary): String = messagePreview(m.type, m.preview, m.size, m.closeCode)
+
+/** "Sent" or "Received", with an arrow. */
+@InternalKotlinspectApi
+public fun directionLabel(direction: String): String = if (direction == MessageDirections.SENT) "↑ Sent" else "↓ Received"
+
+// endregion
 
 // region Sources and timings
 

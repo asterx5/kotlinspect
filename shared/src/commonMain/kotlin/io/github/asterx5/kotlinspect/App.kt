@@ -34,6 +34,9 @@ import io.github.asterx5.kotlog.LogLayer
 import io.github.asterx5.kotlog.LogLevel
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -44,16 +47,22 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.utils.io.readRemaining
+import io.ktor.websocket.Frame
+import io.ktor.websocket.close
+import io.ktor.websocket.send
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val client = HttpClient {
     install(KotlinspectPlugin)
+    install(WebSockets)
     install(HttpTimeout) { requestTimeoutMillis = 15_000 }
 }
 
 private const val HTTPBIN = "https://httpbin.org"
+private const val ECHO_SOCKET = "wss://echo.websocket.org"
+private const val GRAPHQL = "https://countries.trevorblades.com/graphql"
 private const val TAG = "Sample"
 
 /** Runs [block] and reports failures in the status line instead of crashing. */
@@ -83,6 +92,8 @@ fun App() {
         var scopedSession by remember { mutableStateOf<String?>(null) }
         val onStatus: (String) -> Unit = { status = it }
         val retrofit = remember { retrofitDemo() }
+        var socket by remember { mutableStateOf<DefaultClientWebSocketSession?>(null) }
+        var sent by remember { mutableStateOf(0) }
 
         Box(Modifier.fillMaxSize()) {
         Column(
@@ -148,6 +159,66 @@ fun App() {
                         scope.call(onStatus, "Burst") { client.get("https://jsonplaceholder.typicode.com/posts/${i + 1}") }
                     }
                 }) { Text("Burst ×6") }
+            }
+
+            Section("WebSocket") {
+                Button(enabled = socket == null, onClick = {
+                    scope.call(onStatus, "Open WebSocket") {
+                        val session = client.webSocketSession(ECHO_SOCKET)
+                        socket = session
+                        // Read everything the server sends, as a real app would.
+                        scope.launch {
+                            try {
+                                for (frame in session.incoming) Unit
+                            } finally {
+                                if (socket === session) socket = null
+                                status = "WebSocket closed"
+                            }
+                        }
+                    }
+                }) { Text("Open WebSocket") }
+                Button(enabled = socket != null, onClick = {
+                    scope.call(onStatus, "Send text") { socket?.send("Hello #${++sent}") }
+                }) { Text("Send text") }
+                Button(enabled = socket != null, onClick = {
+                    scope.call(onStatus, "Send JSON") {
+                        socket?.send("""{"type":"chat","id":${++sent},"text":"Hi there","tags":["demo","kotlinspect"]}""")
+                    }
+                }) { Text("Send JSON") }
+                Button(enabled = socket != null, onClick = {
+                    scope.call(onStatus, "Send binary") { socket?.send(Frame.Binary(true, ByteArray(64) { it.toByte() })) }
+                }) { Text("Send binary") }
+                Button(enabled = socket != null, onClick = {
+                    scope.call(onStatus, "Burst ×20") { repeat(20) { socket?.send("Burst message ${it + 1}") } }
+                }) { Text("Burst ×20") }
+                OutlinedButton(enabled = socket != null, onClick = {
+                    scope.call(onStatus, "Close WebSocket") {
+                        socket?.close()
+                        socket = null
+                    }
+                }) { Text("Close") }
+            }
+
+            Section("GraphQL") {
+                Button(onClick = {
+                    scope.call(onStatus, "GraphQL query") {
+                        client.post(GRAPHQL) {
+                            contentType(ContentType.Application.Json)
+                            setBody(
+                                """{"operationName":"Country","variables":{"code":"BR"},""" +
+                                    """"query":"query Country(${'$'}code: ID!) { country(code: ${'$'}code) { name capital emoji } }"}""",
+                            )
+                        }.bodyAsText()
+                    }
+                }) { Text("Query") }
+                Button(onClick = {
+                    scope.call(onStatus, "GraphQL error") {
+                        client.post(GRAPHQL) {
+                            contentType(ContentType.Application.Json)
+                            setBody("""{"query":"query Broken { country(code: \"BR\") { notAField } }"}""")
+                        }.bodyAsText()
+                    }
+                }) { Text("Query with errors") }
             }
 
             Section("Logs") {
@@ -257,7 +328,7 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 @Composable
 private fun RetrofitScreen(demo: RetrofitDemo) {
     val scope = rememberCoroutineScope()
-    var status by remember { mutableStateOf("These calls go through Retrofit and OkHttp, recorded by KotlinspectInterceptor.") }
+    var status by remember { mutableStateOf("These calls go through Retrofit and OkHttp, recorded by KotlinspectInterceptor; the WebSocket by kotlinspectWebSockets().") }
     fun run(label: String, call: suspend () -> String) {
         status = "$label…"
         Kotlog.d("Retrofit", "Starting $label")
@@ -276,6 +347,7 @@ private fun RetrofitScreen(demo: RetrofitDemo) {
             Button(onClick = { run("POST JSON") { demo.postJson() } }) { Text("POST JSON") }
             Button(onClick = { run("404") { demo.notFound() } }) { Text("404") }
             Button(onClick = { run("Timeout") { demo.timeout() } }) { Text("Timeout (2s)") }
+            Button(onClick = { run("OkHttp WebSocket") { demo.webSocket() } }) { Text("OkHttp WebSocket") }
         }
     }
 }

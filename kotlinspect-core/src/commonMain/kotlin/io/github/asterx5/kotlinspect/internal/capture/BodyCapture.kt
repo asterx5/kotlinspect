@@ -101,7 +101,7 @@ internal object BodyCapture {
         return fromBytes(bytes, bytes.size, bytes.size.toLong(), contentType ?: "text/plain", maxBytes, redactors, isRequest)
     }
 
-    private fun redact(text: String, contentType: String?, redactors: List<BodyRedactor>, isRequest: Boolean): String =
+    fun redact(text: String, contentType: String?, redactors: List<BodyRedactor>, isRequest: Boolean): String =
         redactors.fold(text) { acc, r -> runCatching { r.redact(contentType, acc, isRequest) }.getOrDefault(acc) }
 }
 

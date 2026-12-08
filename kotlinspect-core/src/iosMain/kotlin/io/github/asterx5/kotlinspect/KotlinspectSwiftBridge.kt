@@ -159,6 +159,34 @@ public object KotlinspectSwiftBridge {
         return KSCaptureHandle(handle)
     }
 
+    /**
+     * Starts the record of a WebSocket connection (see [KotlinspectIngest.beginWebSocket]).
+     * [source] is a [CaptureSource] id such as "urlsession".
+     */
+    public fun beginWebSocket(
+        url: String,
+        headerNames: List<String>,
+        headerValues: List<String>,
+        startedAtEpochMillis: Long,
+        source: String,
+        sessionId: String?,
+    ): KSWebSocketHandle {
+        if (!KotlinspectIngest.isEnabled) return KSWebSocketHandle.Noop
+        val captureSource = runCatching { CaptureSource.custom(source) }.getOrNull() ?: return KSWebSocketHandle.Noop
+        val handle = KotlinspectIngest.beginWebSocket(
+            CapturedRequest(
+                method = "GET",
+                url = url,
+                headers = headers(headerNames, headerValues),
+                body = null,
+                startedAtEpochMillis = startedAtEpochMillis,
+            ),
+            captureSource,
+            sessionId = sessionId?.takeIf { it.isNotEmpty() },
+        )
+        return KSWebSocketHandle(handle)
+    }
+
     public fun showOverlay() {
         Kotlinspect.setBubbleVisible(true)
     }
@@ -351,6 +379,60 @@ public class KSCaptureHandle internal constructor(private val handle: CaptureHan
 
     internal companion object {
         val Noop = KSCaptureHandle(null)
+    }
+}
+
+/**
+ * [WebSocketCaptureHandle] with Objective-C friendly parameters. A close code of -1 means the
+ * connection ended without one.
+ */
+@ExperimentalKotlinspectApi
+@ObjCName("KSWebSocketHandle", exact = true)
+public class KSWebSocketHandle internal constructor(private val handle: WebSocketCaptureHandle?) {
+    public fun opened(statusCode: Int, statusText: String?, headerNames: List<String>, headerValues: List<String>, httpVersion: String?) {
+        handle?.opened(CapturedResponse(statusCode, statusText, KotlinspectSwiftBridge.headers(headerNames, headerValues), httpVersion))
+    }
+
+    public fun sentText(text: String) {
+        handle?.sentText(text)
+    }
+
+    public fun sentBinary(size: Long) {
+        handle?.sentBinary(size)
+    }
+
+    public fun receivedText(text: String) {
+        handle?.receivedText(text)
+    }
+
+    public fun receivedBinary(size: Long) {
+        handle?.receivedBinary(size)
+    }
+
+    public fun sentClose(code: Int, reason: String?) {
+        handle?.sentClose(code, reason)
+    }
+
+    public fun receivedClose(code: Int, reason: String?) {
+        handle?.receivedClose(code, reason)
+    }
+
+    public fun closed(code: Int, reason: String?) {
+        handle?.closed(code.takeIf { it >= 0 }, reason)
+    }
+
+    /** [statusCode] is the refused handshake's status, or -1. */
+    public fun failed(error: String, statusCode: Int, headerNames: List<String>, headerValues: List<String>) {
+        val response = if (statusCode >= 0) CapturedResponse(statusCode, null, KotlinspectSwiftBridge.headers(headerNames, headerValues), null) else null
+        handle?.failed(error, response)
+    }
+
+    public fun cancelled() {
+        handle?.cancelled()
+    }
+
+    internal companion object {
+        val Noop = KSWebSocketHandle(null)
     }
 }
 

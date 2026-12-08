@@ -6,8 +6,10 @@ import io.github.asterx5.kotlinspect.internal.HeaderList
 import io.github.asterx5.kotlinspect.internal.KotlinspectRuntime
 import io.github.asterx5.kotlinspect.internal.RecordSources
 import io.github.asterx5.kotlinspect.internal.ResolvedConfig
+import io.github.asterx5.kotlinspect.internal.db.MessageDirections
 import io.github.asterx5.kotlinspect.internal.db.RecordEntity
 import io.ktor.client.call.HttpClientCall
+import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.observer.wrapWithContent
 import io.ktor.client.plugins.ResponseException
 import io.ktor.client.plugins.isSaved
@@ -22,9 +24,13 @@ import io.ktor.utils.io.InternalAPI
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
+import io.ktor.websocket.Frame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -47,8 +53,24 @@ internal class HttpCapture private constructor(
     private var streaming = false
     private val finished = AtomicBoolean(false)
 
+    /** A WebSocket handshake (ws or wss): the record stays open until the connection ends. */
+    private val isWebSocket = initial.kind == RecordSources.KIND_WEBSOCKET
+
+    @Volatile
+    private var callJob: Job? = null
+
+    @Volatile
+    private var socket: DefaultClientWebSocketSession? = null
+
+    @Volatile
+    private var recordingSocket: DefaultClientWebSocketSession? = null
+
     /** Called when the send pipeline returned normally. Streaming bodies finish later. */
     fun onExchangeReturned() {
+        if (isWebSocket && record.statusCode == SWITCHING_PROTOCOLS) {
+            watchSocketCall()
+            return
+        }
         if (!streaming) finish(CallState.Complete)
     }
 
@@ -83,6 +105,14 @@ internal class HttpCapture private constructor(
             requestSentAt = response.requestTime.timestamp,
             responseStartedAt = response.responseTime.timestamp,
         )
+        if (isWebSocket) {
+            // The body is the session, never a byte stream: nothing to read or tee.
+            callJob = response.coroutineContext[Job]
+            runtime.update(record)
+            val id = record.id
+            runtime.enqueue { runtime.handshakeDoneInLoop(id) }
+            return null
+        }
         val binary = BodyCapture.isBinaryContentType(contentType) == true
         val declaredLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
 
@@ -178,6 +208,80 @@ internal class HttpCapture private constructor(
 
     private fun bufferLimit(): Int = config.maxBodyBytes.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
 
+    // region WebSocket
+
+    /**
+     * The session the app is about to receive, wrapped so its messages are recorded. Returns null
+     * to leave it untouched (not a WebSocket record, or already ended).
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun wrapSocket(session: DefaultClientWebSocketSession): DefaultClientWebSocketSession? {
+        if (!isWebSocket || finished.load()) return null
+        if (socket === session) return recordingSocket
+        val wrapped = recordingSession(session, onSent = { frame(MessageDirections.SENT, it) }, onReceived = { frame(MessageDirections.RECEIVED, it) })
+        socket = session
+        recordingSocket = wrapped
+        // The close frame's code and reason, once the connection ends.
+        session.closeReason.invokeOnCompletion { cause ->
+            if (cause == null) {
+                val reason = runCatching { session.closeReason.getCompleted() }.getOrNull()
+                finishSocket(CallState.Complete, error = null, code = reason?.code?.toInt(), reason = reason?.message)
+            } else {
+                finishSocket(if (cause is CancellationException) CallState.Cancelled else CallState.Failed, error = cause.describe())
+            }
+        }
+        return wrapped
+    }
+
+    private fun frame(direction: String, frame: Frame) {
+        if (finished.load()) return
+        try {
+            val at = runtime.clock()
+            val message = when (frame) {
+                is Frame.Text -> SocketMessages.textBytes(direction, frame.data, at, config)
+                is Frame.Binary -> SocketMessages.binary(direction, frame.data.size.toLong(), at)
+                is Frame.Close -> {
+                    val (code, reason) = frame.codeAndReason()
+                    SocketMessages.close(direction, code, reason, at)
+                }
+                else -> return // Ping and pong: handled by the session, not app messages.
+            }
+            val id = record.id
+            runtime.enqueue { runtime.addMessageInLoop(message.copy(recordId = id)) }
+        } catch (e: Throwable) {
+            IngestCapture.warnOnce("A WebSocket frame could not be recorded: ${e.message ?: e::class.simpleName}")
+        }
+    }
+
+    /**
+     * Ends the record when the call does, for sessions that were never wrapped (raw sessions) and
+     * in case the session reports no close. A wrapped session's close usually ends it first; its
+     * close reason gets a moment to arrive.
+     */
+    private fun watchSocketCall() {
+        val job = callJob ?: return
+        job.invokeOnCompletion { cause ->
+            if (finished.load()) return@invokeOnCompletion
+            val session = socket
+            if (session == null) {
+                finishSocket(if (cause == null) CallState.Complete else CallState.Cancelled, error = cause?.let { if (it is CancellationException) null else it.describe() })
+                return@invokeOnCompletion
+            }
+            runtime.scope.launch {
+                val reason = withTimeoutOrNull(CLOSE_REASON_GRACE_MILLIS) { runCatching { session.closeReason.await() }.getOrNull() }
+                finishSocket(CallState.Complete, error = null, code = reason?.code?.toInt(), reason = reason?.message)
+            }
+        }
+    }
+
+    private fun finishSocket(state: CallState, error: String?, code: Int? = null, reason: String? = null) {
+        if (finished.load()) return
+        record = record.copy(closeCode = code ?: record.closeCode, closeReason = reason?.takeIf { it.isNotEmpty() } ?: record.closeReason)
+        finish(state, error)
+    }
+
+    // endregion
+
     private fun finish(state: CallState, error: String? = null) {
         if (!finished.compareAndSet(expectedValue = false, newValue = true)) return
         val now = runtime.clock()
@@ -191,6 +295,9 @@ internal class HttpCapture private constructor(
     }
 
     companion object {
+        private const val SWITCHING_PROTOCOLS = 101
+        private const val CLOSE_REASON_GRACE_MILLIS = 2_000L
+
         fun begin(
             runtime: KotlinspectRuntime,
             request: HttpRequestBuilder,
@@ -200,6 +307,7 @@ internal class HttpCapture private constructor(
             val config = runtime.config
             val method = request.method.value
             val url = config.redaction.url(request.url.build())
+            val webSocket = url.protocol.name == "ws" || url.protocol.name == "wss"
 
             val headers = buildList {
                 content?.contentType?.let { add(HttpHeaders.ContentType to it.toString()) }
@@ -214,7 +322,7 @@ internal class HttpCapture private constructor(
                 id = KotlinspectRuntime.newRecordId(),
                 sessionId = "",
                 source = RecordSources.KTOR,
-                kind = RecordSources.KIND_HTTP_CALL,
+                kind = if (webSocket) RecordSources.KIND_WEBSOCKET else RecordSources.KIND_HTTP_CALL,
                 state = CallState.Pending.name,
                 startedAt = runtime.clock(),
                 endpointKey = EndpointKeys.endpointKey(method, url),
@@ -266,7 +374,7 @@ internal class HttpCapture private constructor(
             }
         }
 
-        private fun Throwable.describe(): String {
+        internal fun Throwable.describe(): String {
             val type = this::class.simpleName ?: "Error"
             return message?.let { "$type: $it" } ?: type
         }

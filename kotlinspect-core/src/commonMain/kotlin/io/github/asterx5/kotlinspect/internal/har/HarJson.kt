@@ -45,6 +45,15 @@ internal class HarJson(private val sink: HarSink) {
 
     fun value(number: Int): HarJson = value(number.toLong())
 
+    /** Epoch milliseconds as seconds with three decimals ("1700000000.123"), the same on every platform. */
+    fun epochSeconds(millis: Long): HarJson {
+        separate()
+        if (millis < 0) buffer.append('-')
+        val abs = if (millis < 0) -millis else millis
+        buffer.append(abs / 1000).append('.').append((abs % 1000).toString().padStart(3, '0'))
+        return flushIfFull()
+    }
+
     fun value(flag: Boolean): HarJson {
         separate()
         buffer.append(if (flag) "true" else "false")

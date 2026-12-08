@@ -1,6 +1,7 @@
 package io.github.asterx5.kotlinspect
 
 import io.github.asterx5.kotlinspect.internal.capture.IngestCapture
+import io.github.asterx5.kotlinspect.internal.capture.IngestWebSocketCapture
 
 /**
  * Where a record was captured. The built-in sources are Kotlinspect's own adapters; [custom]
@@ -91,6 +92,50 @@ public interface CaptureHandle {
 }
 
 /**
+ * The record of one WebSocket connection, returned by [KotlinspectIngest.beginWebSocket]. It stays
+ * open (listed as live, rising to the top of the list with each message) until [closed], [failed]
+ * or [cancelled]; further calls are then ignored. Methods can be called from any thread, never
+ * block and never throw.
+ *
+ * Text messages are stored like bodies: redacted by the body redactors (with a null content type),
+ * and truncated. Binary messages are listed with their size only. Each connection keeps its newest
+ * 1,000 messages.
+ */
+@ExperimentalKotlinspectApi
+public interface WebSocketCaptureHandle {
+    /** The handshake succeeded; [response] is the server's answer, usually status 101. */
+    public fun opened(response: CapturedResponse)
+
+    public fun sentText(text: String)
+
+    /** A binary message of [size] bytes was sent. */
+    public fun sentBinary(size: Long)
+
+    public fun receivedText(text: String)
+
+    /** A binary message of [size] bytes was received. */
+    public fun receivedBinary(size: Long)
+
+    /** The app sent a close frame. */
+    public fun sentClose(code: Int, reason: String?)
+
+    /** The server sent a close frame. */
+    public fun receivedClose(code: Int, reason: String?)
+
+    /** The connection closed; [code] and [reason] are the close frame's, or null without one. */
+    public fun closed(code: Int?, reason: String?)
+
+    /**
+     * The connection failed: the handshake was refused (pass the server's [response]) or the
+     * connection broke.
+     */
+    public fun failed(error: String, response: CapturedResponse? = null)
+
+    /** The app cancelled the connection. */
+    public fun cancelled()
+}
+
+/**
  * Lets capture sources other than the Ktor plugin hand records to Kotlinspect. Records go through
  * the same pipeline as Ktor calls: redaction, binary detection, truncation, sessions, retention,
  * storage and the UI.
@@ -127,5 +172,20 @@ public object KotlinspectIngest {
         if (!isEnabled) return IngestCapture.Noop
         val runtime = Kotlinspect.runtimeOrNull() ?: return IngestCapture.Noop
         return IngestCapture.begin(runtime, request, source.id, sessionId, operationName)
+    }
+
+    /**
+     * Starts the record of a WebSocket connection, before its handshake. [request] is the
+     * handshake request (method GET; ws, wss, http or https URL). When Kotlinspect is disabled
+     * this returns a shared handle that does nothing.
+     */
+    public fun beginWebSocket(
+        request: CapturedRequest,
+        source: CaptureSource,
+        sessionId: String? = null,
+    ): WebSocketCaptureHandle {
+        if (!isEnabled) return IngestWebSocketCapture.Noop
+        val runtime = Kotlinspect.runtimeOrNull() ?: return IngestWebSocketCapture.Noop
+        return IngestWebSocketCapture.begin(runtime, request, source.id, sessionId)
     }
 }

@@ -90,3 +90,5 @@ internal fun KotlinspectTheme(content: @Composable () -> Unit) {
 internal fun KsColors.methodColor(method: String): Color = Color(KsPalette.of(isDark).methodColor(method))
 
 internal fun KsColors.statusColor(state: CallState, code: Int?): Color = Color(KsPalette.of(isDark).statusColor(state, code))
+
+internal fun KsColors.socketColor(state: CallState, closeCode: Int?): Color = Color(KsPalette.of(isDark).socketColor(state, closeCode))

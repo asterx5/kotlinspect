@@ -10,10 +10,14 @@ import io.ktor.client.plugins.api.ClientPlugin
 import io.ktor.client.plugins.api.Send
 import io.ktor.client.plugins.api.SetupRequest
 import io.ktor.client.plugins.api.createClientPlugin
+import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.HttpSendPipeline
+import io.ktor.client.call.HttpClientCall
 import io.ktor.client.statement.HttpReceivePipeline
 import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.HttpResponseContainer
+import io.ktor.client.statement.HttpResponsePipeline
 import io.ktor.http.content.OutgoingContent
 import io.ktor.util.AttributeKey
 import io.ktor.util.pipeline.PipelineContext
@@ -43,6 +47,10 @@ public class KotlinspectPluginConfig {
  *     install(KotlinspectPlugin)
  * }
  * ```
+ *
+ * WebSockets opened through Ktor's WebSockets plugin (`client.webSocket(...)`,
+ * `client.webSocketSession(...)`) are recorded too: the connection stays listed while open, with
+ * every message the app sends and receives.
  *
  * Capture is a no-op when [Kotlinspect.isEnabled] is false, which is the default in release builds.
  */
@@ -94,6 +102,14 @@ public val KotlinspectPlugin: ClientPlugin<KotlinspectPluginConfig> =
             if (replacement != null) proceedWith(replacement)
         }
 
+        // A WebSocket session on its way to the app: hand over one that records its messages.
+        on(WebSocketSessionHook) { call, container ->
+            val session = container.response as? DefaultClientWebSocketSession ?: return@on
+            val capture = call.attributes.getOrNull(CaptureKey) ?: return@on
+            val recording = inspectorSafe { capture.wrapSocket(session) } ?: return@on
+            proceedWith(HttpResponseContainer(container.expectedType, recording))
+        }
+
         if (rules.isNotEmpty()) {
             on(Send) { request -> RuleChain(rules) { proceed(it) }.proceed(request) }
         }
@@ -143,6 +159,21 @@ private object MonitoringHook : ClientHook<suspend MonitoringHook.Context.(HttpR
     override fun install(client: HttpClient, handler: suspend Context.(HttpRequestBuilder, Any) -> Unit) {
         client.sendPipeline.intercept(HttpSendPipeline.Monitoring) {
             handler(Context(this), context, subject)
+        }
+    }
+}
+
+/** Runs last in the response pipeline, after the WebSockets plugin turned the response into a session. */
+private object WebSocketSessionHook : ClientHook<suspend WebSocketSessionHook.Context.(HttpClientCall, HttpResponseContainer) -> Unit> {
+    class Context(private val context: PipelineContext<HttpResponseContainer, HttpClientCall>) {
+        suspend fun proceedWith(container: HttpResponseContainer) {
+            context.proceedWith(container)
+        }
+    }
+
+    override fun install(client: HttpClient, handler: suspend Context.(HttpClientCall, HttpResponseContainer) -> Unit) {
+        client.responsePipeline.intercept(HttpResponsePipeline.After) { container ->
+            handler(Context(this), context, container)
         }
     }
 }

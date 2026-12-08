@@ -82,6 +82,15 @@ class WebNoopTest {
         handle.completed(CapturedBody(ByteArray(0), 0, null), CapturedTimings(wait = 1), "127.0.0.1")
         handle.failed("boom")
         handle.cancelled()
+
+        val socket = KotlinspectIngest.beginWebSocket(CapturedRequest("GET", "wss://example.test/live", emptyList(), null, 0), CaptureSource.custom("web-test"))
+        assertSame(socket, KotlinspectIngest.beginWebSocket(request, CaptureSource.KTOR, sessionId = "s"))
+        socket.opened(CapturedResponse(101, "Switching Protocols", emptyList(), null))
+        socket.sentText("hi")
+        socket.receivedBinary(3)
+        socket.sentClose(1000, null)
+        socket.closed(1000, "bye")
+        socket.failed("late")
     }
 
     @Test

@@ -37,6 +37,17 @@ public fun formatDuration(ms: Long?): String = when {
     else -> "${ms / 1000}.${((ms % 1000) / 100)}s"
 }
 
+/** A connection's age: "850ms", "42.1s", "3m 05s", "2h 07m". */
+@io.github.asterx5.kotlinspect.InternalKotlinspectApi
+public fun formatElapsed(ms: Long?): String = when {
+    ms == null -> "…"
+    ms < 60_000 -> formatDuration(ms)
+    ms < 3_600_000 -> "${ms / 60_000}m ${(ms / 1_000 % 60).pad()}s"
+    else -> "${ms / 3_600_000}h ${(ms / 60_000 % 60).pad()}m"
+}
+
+private fun Long.pad(): String = toString().padStart(2, '0')
+
 @io.github.asterx5.kotlinspect.InternalKotlinspectApi
 public fun formatBytes(bytes: Long?): String = when {
     bytes == null -> "?"

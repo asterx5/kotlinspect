@@ -115,9 +115,10 @@ public fun RecordSummary.toCall(): KotlinspectCall = KotlinspectCall(
 public val RecordSummary.callState: CallState
     get() = CallState.entries.firstOrNull { it.name == state } ?: CallState.Complete
 
+/** Failed, a 4xx or 5xx status, or a GraphQL response reporting errors. */
 @io.github.asterx5.kotlinspect.InternalKotlinspectApi
 public val RecordSummary.isError: Boolean
-    get() = callState == CallState.Failed || (statusCode ?: 0) >= 400
+    get() = callState == CallState.Failed || (statusCode ?: 0) >= 400 || (graphqlErrors ?: 0) > 0
 
 @io.github.asterx5.kotlinspect.InternalKotlinspectApi
 public val RecordEntity.callState: CallState
@@ -125,7 +126,7 @@ public val RecordEntity.callState: CallState
 
 @io.github.asterx5.kotlinspect.InternalKotlinspectApi
 public val RecordEntity.isError: Boolean
-    get() = callState == CallState.Failed || (statusCode ?: 0) >= 400
+    get() = callState == CallState.Failed || (statusCode ?: 0) >= 400 || (graphqlErrors ?: 0) > 0
 
 @io.github.asterx5.kotlinspect.InternalKotlinspectApi
 public fun SessionEntity.toSession(): KotlinspectSession = KotlinspectSession(

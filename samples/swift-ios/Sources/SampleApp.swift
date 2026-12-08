@@ -41,6 +41,9 @@ struct ContentView: View {
                     Button("Image (binary)") { load("https://httpbin.org/image/png") }
                     Button("Upload stream") { upload() }
                 }
+                Section("WebSocket") {
+                    Button("WebSocket") { webSocket() }
+                }
                 Section("Alamofire") {
                     Button("Alamofire GET") {
                         alamofire.request("https://jsonplaceholder.typicode.com/posts/1").response { report("Alamofire GET", $0.response, $0.error) }
@@ -92,6 +95,30 @@ struct ContentView: View {
         request.setValue("Bearer sample-token", forHTTPHeaderField: "Authorization")
         request.httpBody = Data(#"{"user":"demo","items":[1,2,3]}"#.utf8)
         URLSession.shared.dataTask(with: request) { _, response, error in report("POST", response, error) }.resume()
+    }
+
+    /// URLSession WebSocket tasks are recorded through KotlinspectWebSocket. The UI tests point
+    /// it at a local echo server with -kotlinspect-ws-url.
+    private func webSocket() {
+        let args = CommandLine.arguments
+        let override = args.firstIndex(of: "-kotlinspect-ws-url").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+        let url = URL(string: override ?? "wss://echo.websocket.org/sample-ws")!
+        let socket = URLSession.shared.kotlinspectWebSocket(with: url)
+        socket.resume()
+        Task {
+            do {
+                try await socket.send(.string("Hello from Swift"))
+                try await socket.send(.string(#"{"type":"chat","text":"JSON from Swift"}"#))
+                var replies: [String] = []
+                while replies.filter({ $0.contains("Swift") }).count < 2 {
+                    if case .string(let text) = try await socket.receive() { replies.append(text) }
+                }
+                socket.cancel(with: .normalClosure, reason: Data("done".utf8))
+                await MainActor.run { status = "WebSocket: " + (replies.last { $0.contains("Hello from Swift") } ?? "") }
+            } catch {
+                await MainActor.run { status = "WebSocket failed: \(error.localizedDescription)" }
+            }
+        }
     }
 
     private func cancelled() {

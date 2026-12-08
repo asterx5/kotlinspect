@@ -6,10 +6,15 @@ import io.github.asterx5.kotlinspect.KotlinspectConfigBuilder
 import io.github.asterx5.kotlinspect.RetentionPolicy
 import io.github.asterx5.kotlinspect.SessionPolicy
 import io.github.asterx5.kotlinspect.ToastFilter
+import io.github.asterx5.kotlinspect.internal.capture.GraphQl
 import io.github.asterx5.kotlinspect.internal.capture.Redaction
+import io.github.asterx5.kotlinspect.internal.db.KIND_WEBSOCKET
 import io.github.asterx5.kotlinspect.internal.db.KeyValueEntity
 import io.github.asterx5.kotlinspect.internal.db.KotlinspectStore
 import io.github.asterx5.kotlinspect.internal.db.LogEntity
+import io.github.asterx5.kotlinspect.internal.db.MessageDirections
+import io.github.asterx5.kotlinspect.internal.db.MessageEntity
+import io.github.asterx5.kotlinspect.internal.db.MessageTypes
 import io.github.asterx5.kotlog.KotlogEntry
 import io.github.asterx5.kotlinspect.internal.db.RecordEntity
 import io.github.asterx5.kotlinspect.internal.db.SessionEntity
@@ -86,6 +91,7 @@ internal object RecordSources {
     /** The Ktor plugin. Stored as "http" before database version 3. */
     const val KTOR: String = "ktor"
     const val KIND_HTTP_CALL: String = "http.call"
+    const val KIND_WEBSOCKET: String = io.github.asterx5.kotlinspect.internal.db.KIND_WEBSOCKET
 }
 
 /**
@@ -230,8 +236,10 @@ internal class KotlinspectRuntime(
 
     private suspend fun store(record: RecordEntity, sessionId: String) {
         recordSessions[record.id] = sessionId
-        val stored = record.copy(sessionId = sessionId)
+        derive(record)
+        val stored = withDerived(record).copy(sessionId = sessionId)
         database.records().upsert(stored)
+        if (stored.kind == KIND_WEBSOCKET) socketSnapshots[stored.id] = stored
         trackOuter(stored)
         adoptLateInner(stored)
     }
@@ -242,12 +250,29 @@ internal class KotlinspectRuntime(
 
     /** [finish] for callers already on the op loop. */
     suspend fun finishInLoop(record: RecordEntity) {
+        // A socket's last messages are stored before its final state.
+        if (record.kind == KIND_WEBSOCKET) flushMessages(listOf(record.id))
+        if (record.id in abandonedSockets) {
+            forget(record.id)
+            return
+        }
         val stored = write(record)
-        recordSessions.remove(record.id)
-        untrackOuter(record.id)
-        untrackInner(record.id)
+        forget(record.id)
         _completed.tryEmit(stored)
         scheduleRetention()
+    }
+
+    /** Drops the op-loop state of a record that ended. */
+    private fun forget(recordId: String) {
+        recordSessions.remove(recordId)
+        untrackOuter(recordId)
+        untrackInner(recordId)
+        mergedExtras.remove(recordId)
+        derived.remove(recordId)
+        socketStats.remove(recordId)
+        socketSnapshots.remove(recordId)
+        abandonedSockets.remove(recordId)
+        pendingMessages.remove(recordId)
     }
 
     /** [update] for callers already on the op loop. */
@@ -256,11 +281,163 @@ internal class KotlinspectRuntime(
     }
 
     private suspend fun write(record: RecordEntity): RecordEntity {
+        if (record.id in abandonedSockets) return record
         val sessionId = recordSessions[record.id] ?: record.sessionId
         val merged = mergedExtras[record.id]?.let { record.fillFrom(it) } ?: record
-        val stored = merged.copy(sessionId = sessionId)
+        val stored = withDerived(merged).copy(sessionId = sessionId)
         database.records().upsert(stored)
+        if (stored.kind == KIND_WEBSOCKET && stored.id in recordSessions) socketSnapshots[stored.id] = stored
         return stored
+    }
+
+    // endregion
+
+    // region Derived details
+
+    // Columns the runtime computes itself (GraphQL details, WebSocket counters). Capture sources
+    // write whole record snapshots without them, so every write puts them back. Op loop only.
+
+    private class Derived(val graphqlType: String?, val graphqlName: String?)
+
+    private val derived = mutableMapOf<String, Derived>()
+
+    private fun derive(record: RecordEntity) {
+        if (record.kind != RecordSources.KIND_HTTP_CALL) return
+        val operation = GraphQl.detect(record.url, record.requestContentType, record.requestBody) ?: return
+        derived[record.id] = Derived(operation.type, operation.name)
+    }
+
+    private fun withDerived(record: RecordEntity): RecordEntity {
+        var r = record
+        derived[r.id]?.let { d ->
+            r = r.copy(graphqlType = r.graphqlType ?: d.graphqlType, operationName = r.operationName ?: d.graphqlName)
+        }
+        // Errors are counted once the response body is final.
+        if (r.graphqlType != null && r.graphqlErrors == null && r.state != CALL_PENDING && r.responseBody != null) {
+            r = r.copy(graphqlErrors = GraphQl.errorCount(r.responseBody))
+        }
+        socketStats[r.id]?.let { s ->
+            r = r.copy(
+                messagesSent = s.sent,
+                messagesReceived = s.received,
+                messageBytes = s.bytes,
+                messagesDropped = s.dropped,
+                lastActivityAt = maxOf(s.lastActivityAt ?: 0, r.lastActivityAt ?: 0).takeIf { it > 0 },
+            )
+        }
+        return r
+    }
+
+    // endregion
+
+    // region WebSocket messages
+
+    private class SocketStats {
+        var sent = 0
+        var received = 0
+        var bytes = 0L
+        var dropped = 0
+        var stored = 0
+        var lastActivityAt: Long? = null
+    }
+
+    // Owned by the op loop.
+    private val socketStats = mutableMapOf<String, SocketStats>()
+    private val socketSnapshots = mutableMapOf<String, RecordEntity>()
+    private val pendingMessages = linkedMapOf<String, MutableList<MessageEntity>>()
+    private val abandonedSockets = mutableSetOf<String>()
+    private var flushScheduled = false
+
+    /**
+     * Records one message of an open WebSocket. Messages are written in batches (at most every
+     * [MESSAGE_FLUSH_MILLIS]), so a busy socket cannot flood the database or the UI. Op loop only.
+     */
+    fun addMessageInLoop(message: MessageEntity) {
+        val id = message.recordId
+        if (id !in recordSessions || id in abandonedSockets) return
+        val stats = socketStats.getOrPut(id) { SocketStats() }
+        if (message.type != MessageTypes.CLOSE) {
+            if (message.direction == MessageDirections.SENT) stats.sent++ else stats.received++
+        }
+        stats.bytes += message.payload?.length ?: 0
+        stats.lastActivityAt = maxOf(stats.lastActivityAt ?: 0, message.timestamp)
+        pendingMessages.getOrPut(id) { mutableListOf() } += message
+        if (!flushScheduled) {
+            flushScheduled = true
+            scope.launch {
+                delay(MESSAGE_FLUSH_MILLIS)
+                enqueue {
+                    flushScheduled = false
+                    flushMessages(null)
+                }
+            }
+        }
+    }
+
+    /** Writes queued messages ([only] those records, or all) and their counters. Op loop only. */
+    private suspend fun flushMessages(only: Collection<String>?) {
+        val ids = only?.filter { it in pendingMessages } ?: pendingMessages.keys.toList()
+        for (id in ids) {
+            val batch = pendingMessages.remove(id) ?: continue
+            val stats = socketStats[id] ?: continue
+            if (!insertMessages(id, batch, stats)) continue
+            stats.stored += batch.size
+            if (stats.stored > MAX_MESSAGES_PER_SOCKET) {
+                val messages = database.messages()
+                val chars = messages.charsBeyond(id, MAX_MESSAGES_PER_SOCKET)
+                val removed = messages.trim(id, MAX_MESSAGES_PER_SOCKET)
+                stats.dropped += removed
+                stats.stored -= removed
+                stats.bytes = (stats.bytes - chars).coerceAtLeast(0)
+            }
+            database.records().updateMessageStats(id, stats.sent, stats.received, stats.bytes, stats.dropped, stats.lastActivityAt)
+        }
+    }
+
+    /**
+     * Inserts a batch. If the socket's record was cleared meanwhile (the foreign key refuses the
+     * rows), the still-open socket is recorded again from now on, in its session; if that session
+     * was deleted, the socket is no longer recorded.
+     */
+    private suspend fun insertMessages(id: String, batch: List<MessageEntity>, stats: SocketStats): Boolean {
+        val messages = database.messages()
+        try {
+            messages.insertAll(batch)
+            return true
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+        }
+        val snapshot = socketSnapshots[id]
+        val sessionId = recordSessions[id]
+        if (snapshot == null || sessionId == null || database.sessions().get(sessionId) == null) {
+            abandonedSockets += id
+            return false
+        }
+        stats.sent = batch.count { it.type != MessageTypes.CLOSE && it.direction == MessageDirections.SENT }
+        stats.received = batch.count { it.type != MessageTypes.CLOSE && it.direction == MessageDirections.RECEIVED }
+        stats.bytes = batch.sumOf { (it.payload?.length ?: 0).toLong() }
+        stats.dropped = 0
+        stats.stored = 0
+        database.records().upsert(withDerived(snapshot).copy(sessionId = sessionId))
+        return try {
+            messages.insertAll(batch)
+            true
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            abandonedSockets += id
+            false
+        }
+    }
+
+    /**
+     * The handshake of an outer WebSocket record is done: later requests to the same URL are
+     * other requests, never inner captures of this one. Details already merged are kept.
+     */
+    fun handshakeDoneInLoop(recordId: String) {
+        val key = outerKeys.remove(recordId) ?: return
+        val list = inFlightOuter[key] ?: return
+        list.removeAll { it.id == recordId }
+        if (list.isEmpty()) inFlightOuter.remove(key)
     }
 
     // endregion
@@ -288,7 +465,6 @@ internal class KotlinspectRuntime(
     }
 
     private fun untrackOuter(recordId: String) {
-        mergedExtras.remove(recordId)
         val key = outerKeys.remove(recordId) ?: return
         val list = inFlightOuter[key] ?: return
         list.removeAll { it.id == recordId }
@@ -354,7 +530,7 @@ internal class KotlinspectRuntime(
 
     /** Deletes a record that turned out to be a duplicate. Op loop only. */
     suspend fun dropRecord(recordId: String) {
-        recordSessions.remove(recordId)
+        forget(recordId)
         database.records().deleteIds(listOf(recordId))
     }
 
@@ -364,7 +540,7 @@ internal class KotlinspectRuntime(
      * Must run on the op loop.
      */
     suspend fun fillRecord(recordId: String, extras: CaptureExtras) {
-        if (recordId in outerKeys) {
+        if (recordId in recordSessions) {
             // Still in flight: keep the details so the outer source's later snapshots retain them.
             mergedExtras[recordId] = mergedExtras[recordId]?.fillFrom(extras) ?: extras
         }
@@ -381,6 +557,7 @@ internal class KotlinspectRuntime(
         val records = database.records()
         val sessions = database.sessions()
         records.interruptPending("Interrupted: the app stopped before this call finished")
+        records.interruptOpenWebSockets("Interrupted: the app stopped while the connection was open")
         sessions.all()
             .filter { effectiveRetention(it) == RetentionPolicy.InMemoryOnly }
             .forEach {
@@ -561,6 +738,14 @@ internal class KotlinspectRuntime(
         private const val LATE_OUTER_MILLIS = 2_000L
 
         private const val LOG_BATCH_DELAY_MILLIS = 50L
+
+        /** How often queued WebSocket messages are written. */
+        const val MESSAGE_FLUSH_MILLIS: Long = 100L
+
+        /** Newest messages kept per WebSocket; older ones are removed and counted. */
+        const val MAX_MESSAGES_PER_SOCKET: Int = 1_000
+
+        private const val CALL_PENDING = "Pending"
         private const val MAX_LOG_BATCH = 500
         private const val MAX_LOG_MESSAGE = 32_000
         const val DEFAULT_SESSION: String = "Default"
@@ -621,7 +806,13 @@ internal fun nestedCaptureKey(method: String, url: String): String? {
     val parsed = runCatching { io.ktor.http.Url(url) }.getOrNull() ?: return null
     val query = parsed.encodedQuery.let { if (it.isEmpty()) "" else "?$it" }
     val path = parsed.encodedPath.ifEmpty { "/" }
-    return "${method.uppercase()} ${parsed.protocol.name}://${parsed.host.lowercase()}:${parsed.port}$path$query"
+    // A WebSocket handshake is an HTTP request: Ktor reports ws://, OkHttp http://.
+    val scheme = when (parsed.protocol.name) {
+        "ws" -> "http"
+        "wss" -> "https"
+        else -> parsed.protocol.name
+    }
+    return "${method.uppercase()} $scheme://${parsed.host.lowercase()}:${parsed.port}$path$query"
 }
 
 /** An inner capture that can turn into a shadow after it was stored (see adoptLateInner). */

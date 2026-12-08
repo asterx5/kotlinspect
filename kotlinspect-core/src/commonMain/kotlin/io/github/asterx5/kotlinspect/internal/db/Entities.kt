@@ -67,6 +67,81 @@ public data class RecordEntity(
     public val timingSend: Long? = null,
     public val timingWait: Long? = null,
     public val timingReceive: Long? = null,
+    // Added in database version 4.
+    /** The last message or state change of a WebSocket; lists sort by it so busy sockets rise. */
+    public val lastActivityAt: Long? = null,
+    @ColumnInfo(defaultValue = "0") public val messagesSent: Int = 0,
+    @ColumnInfo(defaultValue = "0") public val messagesReceived: Int = 0,
+    /** Characters of message text stored for this WebSocket, used by size-based retention. */
+    @ColumnInfo(defaultValue = "0") public val messageBytes: Long = 0,
+    /** Oldest messages removed to keep a WebSocket within its message limit. */
+    @ColumnInfo(defaultValue = "0") public val messagesDropped: Int = 0,
+    public val closeCode: Int? = null,
+    public val closeReason: String? = null,
+    /** "query", "mutation" or "subscription" when the request is a GraphQL operation. */
+    public val graphqlType: String? = null,
+    /** Number of entries in a GraphQL response's "errors" array, when it has any. */
+    public val graphqlErrors: Int? = null,
+)
+
+/**
+ * One WebSocket message (or close frame), in the order it was sent or received. Removed with its
+ * record by the foreign key.
+ */
+@Entity(
+    tableName = "ws_messages",
+    indices = [Index("recordId")],
+    foreignKeys = [
+        androidx.room.ForeignKey(
+            entity = RecordEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["recordId"],
+            onDelete = androidx.room.ForeignKey.CASCADE,
+        ),
+    ],
+)
+@io.github.asterx5.kotlinspect.InternalKotlinspectApi
+public data class MessageEntity(
+    @PrimaryKey(autoGenerate = true) public val id: Long = 0,
+    public val recordId: String,
+    public val timestamp: Long,
+    /** [MessageDirections.SENT] or [MessageDirections.RECEIVED]. */
+    public val direction: String,
+    /** [MessageTypes.TEXT], [MessageTypes.BINARY] or [MessageTypes.CLOSE]. */
+    public val type: String,
+    /** Text messages: the (possibly truncated, redacted) text; close frames: the reason. */
+    public val payload: String?,
+    /** Size in bytes as sent or received. */
+    public val size: Long,
+    public val truncated: Boolean = false,
+    public val closeCode: Int? = null,
+)
+
+@io.github.asterx5.kotlinspect.InternalKotlinspectApi
+public object MessageDirections {
+    public const val SENT: String = "sent"
+    public const val RECEIVED: String = "received"
+}
+
+@io.github.asterx5.kotlinspect.InternalKotlinspectApi
+public object MessageTypes {
+    public const val TEXT: String = "text"
+    public const val BINARY: String = "binary"
+    public const val CLOSE: String = "close"
+}
+
+/** A message row for lists: the payload cut to a preview, so long messages stay out of memory. */
+@io.github.asterx5.kotlinspect.InternalKotlinspectApi
+public data class MessageSummary(
+    public val id: Long,
+    public val recordId: String,
+    public val timestamp: Long,
+    public val direction: String,
+    public val type: String,
+    public val preview: String?,
+    public val size: Long,
+    public val truncated: Boolean,
+    public val closeCode: Int?,
 )
 
 @Entity(tableName = "sessions", indices = [Index("name")])
@@ -112,6 +187,13 @@ public data class RecordSummary(
     public val error: String?,
     public val source: String = "ktor",
     public val operationName: String? = null,
+    public val kind: String = "http.call",
+    public val lastActivityAt: Long? = null,
+    public val messagesSent: Int = 0,
+    public val messagesReceived: Int = 0,
+    public val closeCode: Int? = null,
+    public val graphqlType: String? = null,
+    public val graphqlErrors: Int? = null,
 )
 
 /** Aggregates for one session, computed in a single query. */

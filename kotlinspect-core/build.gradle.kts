@@ -175,6 +175,10 @@ kotlin {
             implementation(libs.ks.coroutines.test)
             implementation(libs.ks.ktor.client.mock)
         }
+        // Ktor's Darwin engine against a local WebSocket server (CI starts it; see ios.yml).
+        iosTest.dependencies {
+            implementation("io.ktor:ktor-client-darwin:${libs.versions.ks.ktor.get()}")
+        }
         jvmTest.dependencies {
             implementation(libs.ks.sqlite.bundled)
             // -PokhttpTestVersion=4.9.3 / 4.12.1 / 5.5.1 runs the OkHttp tests against each line.
@@ -182,6 +186,9 @@ kotlin {
             implementation("com.squareup.okhttp3:okhttp:$okhttpTestVersion")
             implementation("com.squareup.okhttp3:mockwebserver:$okhttpTestVersion")
             implementation(libs.ks.ktor.client.okhttp)
+            // WebSocket tests run on every JVM engine with its own WebSocket implementation.
+            implementation("io.ktor:ktor-client-cio:${libs.versions.ks.ktor.get()}")
+            implementation("io.ktor:ktor-client-java:${libs.versions.ks.ktor.get()}")
         }
     }
 }
@@ -195,6 +202,16 @@ room {
 val okhttpTestVersion = providers.gradleProperty("okhttpTestVersion").getOrElse("4.12.1")
 configurations.matching { it.name.startsWith("jvmTest") }.configureEach {
     resolutionStrategy.force("com.squareup.okhttp3:okhttp:$okhttpTestVersion", "com.squareup.okhttp3:mockwebserver:$okhttpTestVersion")
+}
+
+// -PktorTestVersion=3.3.1 runs the JVM tests against another Ktor 3 release (the library itself
+// is compiled against its floor, ks-ktor).
+providers.gradleProperty("ktorTestVersion").orNull?.let { ktorTestVersion ->
+    configurations.matching { it.name.startsWith("jvmTest") }.configureEach {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "io.ktor") useVersion(ktorTestVersion)
+        }
+    }
 }
 
 dependencies {

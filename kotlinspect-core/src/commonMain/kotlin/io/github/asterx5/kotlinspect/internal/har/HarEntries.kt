@@ -4,14 +4,23 @@ import io.github.asterx5.kotlinspect.CallState
 import io.github.asterx5.kotlinspect.internal.Codecs
 import io.github.asterx5.kotlinspect.internal.HeaderList
 import io.github.asterx5.kotlinspect.internal.capture.REDACTED
+import io.github.asterx5.kotlinspect.internal.db.KIND_WEBSOCKET
+import io.github.asterx5.kotlinspect.internal.db.MessageDirections
+import io.github.asterx5.kotlinspect.internal.db.MessageEntity
+import io.github.asterx5.kotlinspect.internal.db.MessageTypes
 import io.github.asterx5.kotlinspect.internal.db.RecordEntity
 import io.ktor.http.decodeURLQueryComponent
 
 /** Turns stored records into HAR 1.2 entries. Reads only what storage holds, already redacted. */
 internal object HarEntries {
 
-    fun write(json: HarJson, r: RecordEntity, includeBodies: Boolean) {
+    /**
+     * Writes one entry. A WebSocket gets Chrome's `_resourceType` and `_webSocketMessages`
+     * ([messages], oldest first), which DevTools shows when the file is imported.
+     */
+    fun write(json: HarJson, r: RecordEntity, includeBodies: Boolean, messages: List<MessageEntity> = emptyList()) {
         val state = runCatching { CallState.valueOf(r.state) }.getOrDefault(CallState.Pending)
+        val webSocket = r.kind == KIND_WEBSOCKET
         val requestHeaders = Codecs.decodeHeaders(r.requestHeaders)
         val responseHeaders = Codecs.decodeHeaders(r.responseHeaders)
         val version = httpVersion(r.protocol)
@@ -45,7 +54,8 @@ internal object HarEntries {
         json.field("bodySize", if (hasRequestBody) r.requestBodySize ?: -1 else 0)
         json.endObject()
 
-        val complete = state == CallState.Complete
+        // A WebSocket's handshake response stands whatever happened to the connection afterwards.
+        val complete = state == CallState.Complete || (webSocket && r.statusCode != null)
         json.name("response").beginObject()
         json.field("status", if (complete) r.statusCode ?: 0 else 0)
         json.field("statusText", if (complete) r.statusText.orEmpty() else "")
@@ -77,6 +87,20 @@ internal object HarEntries {
         json.endObject()
         r.serverIpAddress?.let { json.field("serverIPAddress", it) }
         error(state, r.error)?.let { json.field("_error", it) }
+        if (webSocket) {
+            json.field("_resourceType", "websocket")
+            json.name("_webSocketMessages").beginArray()
+            // Chrome lists data frames only: text (opcode 1) and binary (opcode 2).
+            messages.filter { it.type != MessageTypes.CLOSE }.forEach { m ->
+                json.beginObject()
+                json.field("type", if (m.direction == MessageDirections.SENT) "send" else "receive")
+                json.name("time").epochSeconds(m.timestamp)
+                json.field("opcode", if (m.type == MessageTypes.BINARY) 2 else 1)
+                json.field("data", if (includeBodies && m.type == MessageTypes.TEXT) m.payload.orEmpty() else "")
+                json.endObject()
+            }
+            json.endArray()
+        }
         json.endObject()
     }
 

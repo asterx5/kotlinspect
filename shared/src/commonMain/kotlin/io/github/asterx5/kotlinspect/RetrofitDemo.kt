@@ -6,6 +6,9 @@ interface RetrofitDemo {
     suspend fun postJson(): String
     suspend fun notFound(): String
     suspend fun timeout(): String
+
+    /** An OkHttp WebSocket opened through kotlinspectWebSockets(): three messages, then a close. */
+    suspend fun webSocket(): String
 }
 
 /** Retrofit runs on Android and desktop; iOS has no Retrofit tab. */

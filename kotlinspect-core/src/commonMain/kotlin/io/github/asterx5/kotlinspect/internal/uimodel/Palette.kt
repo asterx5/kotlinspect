@@ -65,7 +65,15 @@ public class KsPalette(
         "PUT" -> warn
         "PATCH" -> accent
         "DELETE" -> error
+        "WS" -> codeLiteral
         else -> textMuted
+    }
+
+    /** A WebSocket: live while open, quiet once closed normally, warning or error otherwise. */
+    public fun socketColor(state: CallState, closeCode: Int?): Long = when (state) {
+        CallState.Pending -> ok
+        CallState.Complete -> if (closeCode == null || closeCode == 1000 || closeCode == 1001) textMuted else warn
+        CallState.Failed, CallState.Cancelled -> error
     }
 
     public fun statusColor(state: CallState, code: Int?): Long = when {

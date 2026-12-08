@@ -248,7 +248,7 @@ internal class IngestCapture private constructor(
             Noop
         }
 
-        private fun buildRecord(
+        fun buildRecord(
             config: ResolvedConfig,
             source: String,
             method: String,
@@ -257,6 +257,7 @@ internal class IngestCapture private constructor(
             body: IngestedBody?,
             startedAt: Long,
             operationName: String?,
+            kind: String = RecordSources.KIND_HTTP_CALL,
         ): RecordEntity? {
             if (method.isEmpty() || method.any { it.isWhitespace() }) return null
             if (!rawUrl.contains("://")) return null
@@ -269,7 +270,7 @@ internal class IngestCapture private constructor(
                 id = KotlinspectRuntime.newRecordId(),
                 sessionId = "",
                 source = source,
-                kind = RecordSources.KIND_HTTP_CALL,
+                kind = kind,
                 state = CallState.Pending.name,
                 startedAt = startedAt,
                 endpointKey = EndpointKeys.endpointKey(method, url),
@@ -316,10 +317,10 @@ internal class IngestCapture private constructor(
             }
         }
 
-        private fun IngestedBody.copied(): IngestedBody =
+        fun IngestedBody.copied(): IngestedBody =
             IngestedBody(bytes.copyOf(), totalSize, contentType, notCapturedReason)
 
-        private fun List<Pair<String, String>>.contentType(): String? =
+        fun List<Pair<String, String>>.contentType(): String? =
             firstOrNull { it.first.equals("Content-Type", ignoreCase = true) }?.second
 
         private fun Long.nonNegative(): Long? = takeIf { it >= 0 }

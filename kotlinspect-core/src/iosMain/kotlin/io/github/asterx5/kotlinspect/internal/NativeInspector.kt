@@ -15,6 +15,20 @@ import io.github.asterx5.kotlinspect.internal.uimodel.levelLetter
 import io.github.asterx5.kotlinspect.internal.uimodel.presentLevels
 import io.github.asterx5.kotlinspect.internal.uimodel.presentValues
 import io.github.asterx5.kotlinspect.internal.uimodel.filterRecords
+import io.github.asterx5.kotlinspect.internal.uimodel.MessageFilter
+import io.github.asterx5.kotlinspect.internal.uimodel.closeCodeMeaning
+import io.github.asterx5.kotlinspect.internal.uimodel.directionLabel
+import io.github.asterx5.kotlinspect.internal.uimodel.displayMethod
+import io.github.asterx5.kotlinspect.internal.uimodel.filterMessages
+import io.github.asterx5.kotlinspect.internal.uimodel.graphqlLabel
+import io.github.asterx5.kotlinspect.internal.uimodel.isWebSocket
+import io.github.asterx5.kotlinspect.internal.uimodel.messageCounts
+import io.github.asterx5.kotlinspect.internal.uimodel.messagePreview
+import io.github.asterx5.kotlinspect.internal.uimodel.socketStatus
+import io.github.asterx5.kotlinspect.internal.db.MessageDirections
+import io.github.asterx5.kotlinspect.internal.db.MessageEntity
+import io.github.asterx5.kotlinspect.internal.db.MessageSummary
+import io.github.asterx5.kotlinspect.internal.db.MessageTypes
 import io.github.asterx5.kotlinspect.internal.uimodel.hasMixedSources
 import io.github.asterx5.kotlinspect.internal.uimodel.sourceLabel
 import io.github.asterx5.kotlinspect.internal.uimodel.timingPhases
@@ -335,8 +349,9 @@ internal class NativeInspector(
             val method = methods.getOrNull(methodFilter.selectedSegmentIndex.toInt() - 1)
             shown = filterRecords(all, query, status, method)
             showSource = hasMixedSources(all)
-            val errors = all.count { it.callState == CallState.Failed || (it.statusCode ?: 0) >= 400 }
-            val done = all.mapNotNull { it.durationMs }
+            val errors = all.count { it.isError }
+            // A WebSocket's lifetime would skew the average.
+            val done = all.filter { !it.isWebSocket }.mapNotNull { it.durationMs }
             stats.text = "${all.size} calls  ·  $errors errors  ·  ${formatBytes(all.sumOf { it.responseBodySize ?: 0 })}" +
                 if (done.isEmpty()) "" else "  ·  avg ${formatDuration(done.sum() / done.size)}"
             empty.text = if (all.isEmpty()) "Waiting for traffic" else "Nothing matches"
@@ -424,7 +439,7 @@ internal class NativeInspector(
 
         /** Rebuilds the method segments when the set of methods in the session changes. */
         private fun updateMethodSegments() {
-            val present = orderMethods(all.map { it.method })
+            val present = orderMethods(all.map { it.displayMethod })
             if (present == methods) return
             val selected = methods.getOrNull(methodFilter.selectedSegmentIndex.toInt() - 1)
             methods = present
@@ -454,8 +469,9 @@ internal class NativeInspector(
             val cell = tableView.dequeueReusableCellWithIdentifier(CELL)
                 ?: UITableViewCell(style = UITableViewCellStyle.UITableViewCellStyleSubtitle, reuseIdentifier = CELL)
             val named = r.operationName?.isNotBlank() == true
+            val method = r.displayMethod
             cell.textLabel?.attributedText = attributed {
-                text("${r.method.padEnd(6)} ", mono(13.0, UIFontWeightBold), colors.methodColor(r.method).ui())
+                text("${method.padEnd(6)} ", mono(13.0, UIFontWeightBold), colors.methodColor(method).ui())
                 // An operation name, when the source provides one, is the title; the path moves down.
                 if (named) {
                     text(r.title, UIFont.systemFontOfSize(14.0, UIFontWeightSemibold), UIColor.labelColor)
@@ -464,19 +480,34 @@ internal class NativeInspector(
                 }
             }
             cell.textLabel?.lineBreakMode = platform.UIKit.NSLineBreakByTruncatingMiddle
-            cell.detailTextLabel?.text = listOfNotNull(
-                if (showSource) sourceLabel(r.source) else null,
-                if (named) r.path else r.host,
-                formatTime(r.startedAt),
-                formatDuration(r.durationMs),
-                r.responseBodySize?.let(::formatBytes),
-            ).joinToString("  ·  ")
+            cell.detailTextLabel?.text = if (r.isWebSocket) {
+                // A WebSocket: when it last spoke and how much, instead of a duration and size.
+                listOfNotNull(
+                    if (showSource) sourceLabel(r.source) else null,
+                    r.host,
+                    formatTime(r.lastActivityAt ?: r.startedAt),
+                    messageCounts(r.messagesSent, r.messagesReceived),
+                ).joinToString("  ·  ")
+            } else {
+                listOfNotNull(
+                    if (showSource) sourceLabel(r.source) else null,
+                    graphqlLabel(r.graphqlType)?.let { if ((r.graphqlErrors ?: 0) > 0) "GraphQL · errors" else "GraphQL" },
+                    if (named) r.path else r.host,
+                    formatTime(r.startedAt),
+                    formatDuration(r.durationMs),
+                    r.responseBodySize?.let(::formatBytes),
+                ).joinToString("  ·  ")
+            }
             cell.detailTextLabel?.textColor = UIColor.secondaryLabelColor
             cell.detailTextLabel?.font = UIFont.systemFontOfSize(12.0)
             val status = (cell.accessoryView as? UILabel) ?: UILabel().also { cell.accessoryView = it }
             status.text = statusLabel(r)
             status.font = mono(15.0, UIFontWeightBold)
-            status.textColor = colors.statusColor(r.callState, r.statusCode).ui()
+            status.textColor = when {
+                r.isWebSocket -> colors.socketColor(r.callState, r.closeCode)
+                (r.graphqlErrors ?: 0) > 0 -> colors.error
+                else -> colors.statusColor(r.callState, r.statusCode)
+            }.ui()
             status.sizeToFit()
             return cell
         }
@@ -511,7 +542,7 @@ internal class NativeInspector(
                 if (logsTab) {
                     shownLogs.getOrNull(row)?.let(::showLog)
                 } else {
-                    shown.getOrNull(row)?.let { showDetail(it.id) }
+                    shown.getOrNull(row)?.let { if (it.isWebSocket) showSocket(it.id) else showDetail(it.id) }
                 }
             }
         }
@@ -662,6 +693,11 @@ internal class NativeInspector(
                 )
                 text("${r.method}  ·  ${formatDuration(r.durationMs)}  ·  ${formatBytes(r.responseBodySize)}\n", body(), UIColor.secondaryLabelColor)
                 r.operationName?.takeIf { it.isNotBlank() }?.let { text("$it\n", UIFont.systemFontOfSize(17.0, UIFontWeightSemibold), UIColor.labelColor) }
+                graphqlLabel(r.graphqlType)?.let { label ->
+                    text(label, body(), colors.codeLiteral.ui())
+                    r.graphqlErrors?.let { n -> text(if (n == 1) "  ·  1 error" else "  ·  $n errors", body(), colors.error.ui()) }
+                    text("\n", body(), UIColor.labelColor)
+                }
                 r.error?.let { text("\n$it\n", mono(13.0, UIFontWeightRegular), colors.error.ui()) }
                 section("URL")
                 text(r.url + "\n", mono(13.0, UIFontWeightRegular), UIColor.labelColor)
@@ -717,6 +753,340 @@ internal class NativeInspector(
 
     // endregion
 
+    // region WebSocket
+
+    // Strong references: UIKit holds data sources and delegates weakly.
+    private var socketScreen: SocketScreen? = null
+    private var messageJob: Job? = null
+
+    private fun showSocket(recordId: String) {
+        socketScreen?.stop()
+        val screen = SocketScreen(recordId)
+        socketScreen = screen
+        (root as UINavigationController).pushViewController(screen.controller, animated = true)
+    }
+
+    /** One WebSocket: its messages (newest first, live while open), handshake and details. */
+    private inner class SocketScreen(private val recordId: String) {
+        val controller = UIViewController(nibName = null, bundle = null)
+        private val tabs = UISegmentedControl(items = listOf("Messages", "Handshake", "Overview"))
+        private val table = UITableView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0), style = UITableViewStyle.UITableViewStylePlain)
+        private val text = UITextView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0))
+        private val header = UIView(frame = CGRectMake(0.0, 0.0, UIScreen.mainScreen.bounds.width(), 84.0))
+        private val filter = UISegmentedControl(items = MessageFilter.entries.map { it.label })
+        private val summary = UILabel()
+        private val empty = UILabel()
+        private val search = UISearchController(searchResultsController = null)
+        private val dataSource = DataSource()
+        private val tableDelegate = Delegate()
+        private val searchUpdater = SearchUpdater()
+
+        private var record: RecordEntity? = null
+        private var all: List<MessageSummary> = emptyList()
+        private var shown: List<MessageSummary> = emptyList()
+        private var query = ""
+        private val jobs = mutableListOf<Job>()
+
+        init {
+            controller.view.backgroundColor = UIColor.systemBackgroundColor
+            listOf(table, text).forEach {
+                controller.view.addSubview(it)
+                it.setFrame(controller.view.bounds)
+                it.autoresizingMask = FLEXIBLE_SIZE
+            }
+            table.dataSource = dataSource
+            table.delegate = tableDelegate
+            table.rowHeight = platform.UIKit.UITableViewAutomaticDimension
+            table.estimatedRowHeight = 64.0
+            table.backgroundView = empty
+            table.setTestIdentifier("kotlinspect.socket.messages")
+            empty.textAlignment = platform.UIKit.NSTextAlignmentCenter
+            empty.textColor = UIColor.secondaryLabelColor
+            empty.numberOfLines = 0
+
+            text.setEditable(false)
+            text.setSelectable(true)
+            text.backgroundColor = UIColor.systemBackgroundColor
+            text.textContainerInset = platform.UIKit.UIEdgeInsetsMake(16.0, 12.0, 32.0, 12.0)
+            text.alwaysBounceVertical = true
+            text.hidden = true
+
+            summary.setFrame(CGRectMake(16.0, 6.0, UIScreen.mainScreen.bounds.width() - 32.0, 30.0))
+            summary.autoresizingMask = platform.UIKit.UIViewAutoresizingFlexibleWidth
+            summary.setTestIdentifier("kotlinspect.socket.summary")
+            header.addSubview(summary)
+            filter.selectedSegmentIndex = 0
+            filter.setFrame(CGRectMake(16.0, 42.0, UIScreen.mainScreen.bounds.width() - 32.0, 32.0))
+            filter.autoresizingMask = platform.UIKit.UIViewAutoresizingFlexibleWidth
+            filter.addAction(UIAction.actionWithHandler { _ -> refresh() }, forControlEvents = UIControlEventValueChanged)
+            header.addSubview(filter)
+            table.tableHeaderView = header
+
+            tabs.selectedSegmentIndex = 0
+            tabs.addAction(UIAction.actionWithHandler { _ -> switchTab() }, forControlEvents = UIControlEventValueChanged)
+            controller.navigationItem.titleView = tabs
+
+            search.searchResultsUpdater = searchUpdater
+            search.obscuresBackgroundDuringPresentation = false
+            search.searchBar.placeholder = "Search messages"
+            controller.navigationItem.searchController = search
+            controller.navigationItem.hidesSearchBarWhenScrolling = false
+
+            val copyItem = UIBarButtonItem(
+                image = UIImage.systemImageNamed("doc.on.doc"),
+                menu = UIMenu.menuWithTitle(
+                    title = "Copy",
+                    children = listOf(action("Copy URL", "link") { record?.let { copy(it.url) } }),
+                ),
+            )
+            val shareItem = UIBarButtonItem(image = UIImage.systemImageNamed("square.and.arrow.up"), menu = null)
+            shareItem.primaryAction = UIAction.actionWithTitle(
+                title = "Share as HAR",
+                image = UIImage.systemImageNamed("square.and.arrow.up"),
+                identifier = null,
+                handler = { _ -> exportHar(HarTarget.Call(recordId), shareItem) },
+            )
+            controller.navigationItem.rightBarButtonItems = listOf(copyItem, shareItem)
+
+            jobs += scope.launch {
+                runtime.database.records().observe(recordId).collect {
+                    record = it
+                    refresh()
+                }
+            }
+            jobs += scope.launch {
+                runtime.database.messages().observeForRecord(recordId).collect {
+                    all = it
+                    refresh()
+                }
+            }
+            // An open connection's age ticks every second.
+            jobs += scope.launch {
+                while (true) {
+                    kotlinx.coroutines.delay(1_000)
+                    if (record?.callState == CallState.Pending) updateSummary()
+                }
+            }
+        }
+
+        fun stop() {
+            jobs.forEach { it.cancel() }
+            jobs.clear()
+        }
+
+        private fun switchTab() {
+            val messagesTab = tabs.selectedSegmentIndex == 0L
+            table.hidden = !messagesTab
+            text.hidden = messagesTab
+            refresh()
+        }
+
+        private fun refresh() {
+            val r = record
+            tabs.setTitle("Messages · ${all.size}", forSegmentAtIndex = 0u)
+            tabs.sizeToFit()
+            updateSummary()
+            if (tabs.selectedSegmentIndex == 0L) {
+                val f = MessageFilter.entries.getOrElse(filter.selectedSegmentIndex.toInt()) { MessageFilter.All }
+                shown = filterMessages(all, query, f)
+                empty.text = when {
+                    r == null -> "Connection not found.\nIt may have been cleared."
+                    all.isNotEmpty() -> "Nothing matches"
+                    r.callState == CallState.Pending -> "Waiting for messages…"
+                    else -> "No messages"
+                }
+                empty.hidden = shown.isNotEmpty()
+                table.reloadData()
+            } else if (r != null) {
+                val tab = tabs.selectedSegmentIndex.toInt()
+                scope.launch {
+                    text.attributedText = withContext(Dispatchers.Default) { socketDocument(r, tab) }
+                }
+            }
+        }
+
+        private fun updateSummary() {
+            val r = record ?: return
+            val state = r.callState
+            val age = if (state == CallState.Pending) (io.ktor.util.date.getTimeMillis() - r.startedAt).coerceAtLeast(0) else r.durationMs
+            summary.attributedText = attributed {
+                text((if (state == CallState.Pending) "● " else "") + socketStatus(r), mono(17.0, UIFontWeightBold), colors.socketColor(state, r.closeCode).ui())
+                text("   ${messageCounts(r.messagesSent, r.messagesReceived)}  ·  ${formatElapsed(age)}", mono(13.0, UIFontWeightRegular), UIColor.secondaryLabelColor)
+                if (r.messagesDropped > 0) text("  ·  ${r.messagesDropped} older removed", caption(), UIColor.secondaryLabelColor)
+            }
+        }
+
+        private inner class DataSource : NSObject(), UITableViewDataSourceProtocol {
+            override fun tableView(tableView: UITableView, numberOfRowsInSection: NSInteger): NSInteger = shown.size.toLong()
+
+            override fun tableView(tableView: UITableView, cellForRowAtIndexPath: NSIndexPath): UITableViewCell {
+                val m = shown[cellForRowAtIndexPath.row.toInt()]
+                val cell = tableView.dequeueReusableCellWithIdentifier(MESSAGE_CELL)
+                    ?: UITableViewCell(style = UITableViewCellStyle.UITableViewCellStyleSubtitle, reuseIdentifier = MESSAGE_CELL)
+                val sent = m.direction == MessageDirections.SENT
+                val tint = when {
+                    m.type == MessageTypes.CLOSE -> colors.warn
+                    sent -> colors.accent
+                    else -> colors.ok
+                }.ui()
+                cell.textLabel?.numberOfLines = 2
+                cell.textLabel?.lineBreakMode = platform.UIKit.NSLineBreakByTruncatingTail
+                cell.textLabel?.attributedText = attributed {
+                    text(if (sent) "↑  " else "↓  ", mono(14.0, UIFontWeightBold), tint)
+                    text(
+                        messagePreview(m),
+                        if (m.type == MessageTypes.TEXT) mono(13.0, UIFontWeightRegular) else UIFont.systemFontOfSize(13.0, UIFontWeightSemibold),
+                        if (m.type == MessageTypes.TEXT) UIColor.labelColor else tint,
+                    )
+                }
+                val started = record?.startedAt ?: m.timestamp
+                cell.detailTextLabel?.text = listOfNotNull(
+                    formatTime(m.timestamp),
+                    "+" + formatElapsed((m.timestamp - started).coerceAtLeast(0)),
+                    if (m.type == MessageTypes.CLOSE) null else formatBytes(m.size),
+                    if (m.truncated) "truncated" else null,
+                ).joinToString("  ·  ")
+                cell.detailTextLabel?.textColor = UIColor.secondaryLabelColor
+                cell.detailTextLabel?.font = UIFont.systemFontOfSize(12.0)
+                return cell
+            }
+        }
+
+        private inner class Delegate : NSObject(), UITableViewDelegateProtocol {
+            override fun tableView(tableView: UITableView, didSelectRowAtIndexPath: NSIndexPath) {
+                tableView.deselectRowAtIndexPath(didSelectRowAtIndexPath, animated = true)
+                shown.getOrNull(didSelectRowAtIndexPath.row.toInt())?.let { showMessage(it.id) }
+            }
+        }
+
+        private inner class SearchUpdater : NSObject(), UISearchResultsUpdatingProtocol {
+            override fun updateSearchResultsForSearchController(searchController: UISearchController) {
+                query = searchController.searchBar.text.orEmpty()
+                refresh()
+            }
+        }
+    }
+
+    /** The Handshake (1) and Overview (2) tabs of a WebSocket. Pure, so it can run off the main thread. */
+    private fun socketDocument(r: RecordEntity, tab: Int): NSAttributedString = attributed {
+        if (tab == 1) {
+            val request = Codecs.decodeHeaders(r.requestHeaders)
+            val response = Codecs.decodeHeaders(r.responseHeaders)
+            section("URL")
+            text(r.url + "\n", mono(13.0, UIFontWeightRegular), UIColor.labelColor)
+            section("Request headers · ${request.size}")
+            if (request.isEmpty()) text("None\n", body(), UIColor.secondaryLabelColor)
+            request.forEach { (k, v) ->
+                text("$k\n", caption(), UIColor.secondaryLabelColor)
+                text("$v\n", mono(13.0, UIFontWeightRegular), UIColor.labelColor)
+            }
+            section("Response · " + (r.statusCode?.let { "$it ${r.statusText.orEmpty()}".trim() } ?: "none"))
+            if (response.isEmpty()) {
+                text((if (r.callState == CallState.Pending) "Waiting for the server…" else r.error ?: "None") + "\n", body(), UIColor.secondaryLabelColor)
+            }
+            response.forEach { (k, v) ->
+                text("$k\n", caption(), UIColor.secondaryLabelColor)
+                text("$v\n", mono(13.0, UIFontWeightRegular), UIColor.labelColor)
+            }
+            return@attributed
+        }
+        val state = r.callState
+        text(socketStatus(r) + "\n", mono(28.0, UIFontWeightBold), colors.socketColor(state, r.closeCode).ui())
+        r.closeCode?.let { code -> closeCodeMeaning(code)?.let { text("$it\n", body(), UIColor.secondaryLabelColor) } }
+        r.error?.let { text("\n$it\n", mono(13.0, UIFontWeightRegular), colors.error.ui()) }
+        section("Connection")
+        listOfNotNull(
+            "Started" to formatTimestamp(r.startedAt),
+            r.responseStartedAt?.let { "Connected" to formatTime(it) },
+            r.lastActivityAt?.let { "Last message" to formatTime(it) },
+            r.completedAt?.let { "Ended" to formatTimestamp(it) },
+            r.closeCode?.let { "Close code" to it.toString() },
+            r.closeReason?.let { "Close reason" to it },
+            "Sent" to "${r.messagesSent} messages",
+            "Received" to "${r.messagesReceived} messages",
+            if (r.messagesDropped > 0) "Removed" to "${r.messagesDropped} oldest" else null,
+            "Stored" to formatBytes(r.messageBytes),
+            "Source" to sourceLabel(r.source),
+            "Protocol" to (r.protocol ?: "—"),
+            r.serverIpAddress?.let { "Server" to it },
+        ).forEach { (k, v) ->
+            text("$k\n", caption(), UIColor.secondaryLabelColor)
+            text("$v\n", mono(13.0, UIFontWeightRegular), UIColor.labelColor)
+        }
+    }
+
+    /** One message in full, pretty-printed when it is JSON. */
+    private fun showMessage(messageId: Long) {
+        val controller = UIViewController(nibName = null, bundle = null)
+        val text = UITextView(frame = controller.view.bounds)
+        text.autoresizingMask = FLEXIBLE_SIZE
+        text.setEditable(false)
+        text.setSelectable(true)
+        text.backgroundColor = UIColor.systemBackgroundColor
+        text.textContainerInset = platform.UIKit.UIEdgeInsetsMake(16.0, 12.0, 32.0, 12.0)
+        text.alwaysBounceVertical = true
+        text.setTestIdentifier("kotlinspect.message")
+        controller.view.addSubview(text)
+        controller.navigationItem.title = "Message"
+        var message: MessageEntity? = null
+        controller.navigationItem.rightBarButtonItem = UIBarButtonItem(
+            image = UIImage.systemImageNamed("doc.on.doc"),
+            menu = UIMenu.menuWithTitle(
+                title = "Copy",
+                children = listOf(action("Copy message", "doc.on.doc") { message?.payload?.let(::copy) }),
+            ),
+        )
+        messageJob?.cancel()
+        messageJob = scope.launch {
+            runtime.database.messages().observe(messageId).collect { m ->
+                message = m
+                text.attributedText = withContext(Dispatchers.Default) { messageDocument(m) }
+            }
+        }
+        (root as UINavigationController).pushViewController(controller, animated = true)
+    }
+
+    private fun messageDocument(m: MessageEntity?): NSAttributedString = attributed {
+        if (m == null) {
+            text("Message not found\n", body(), UIColor.secondaryLabelColor)
+            return@attributed
+        }
+        val sent = m.direction == MessageDirections.SENT
+        val tint = if (m.type == MessageTypes.CLOSE) colors.warn else if (sent) colors.accent else colors.ok
+        text(directionLabel(m.direction) + "\n", mono(28.0, UIFontWeightBold), tint.ui())
+        val kind = when (m.type) {
+            MessageTypes.TEXT -> "Text"
+            MessageTypes.BINARY -> "Binary"
+            else -> "Close frame"
+        }
+        text("$kind  ·  ${formatTimestamp(m.timestamp).substringBefore(' ')} ${formatTime(m.timestamp)}\n", body(), UIColor.secondaryLabelColor)
+        when (m.type) {
+            MessageTypes.BINARY -> text("\n${formatBytes(m.size)} of binary data. Binary messages are listed with their size only.\n", body(), UIColor.secondaryLabelColor)
+            MessageTypes.CLOSE -> {
+                section("Code")
+                text((m.closeCode?.let { code -> closeCodeMeaning(code)?.let { "$code · $it" } ?: code.toString() } ?: "None") + "\n", mono(13.0, UIFontWeightRegular), UIColor.labelColor)
+                section("Reason")
+                text((m.payload ?: "None") + "\n", mono(13.0, UIFontWeightRegular), UIColor.labelColor)
+            }
+            else -> {
+                section("Text · ${formatBytes(m.size)}")
+                if (m.truncated) text("Truncated: only the first part was kept. Use Copy for what was kept.\n", caption(), UIColor.secondaryLabelColor)
+                val payload = m.payload.orEmpty()
+                if (payload.isEmpty()) {
+                    text("Empty\n", body(), UIColor.secondaryLabelColor)
+                } else {
+                    val pretty = Codecs.prettyJsonOrNull(payload)
+                    val json = pretty != null || looksLikeJsonLines(payload)
+                    val lines = (pretty ?: payload).split('\n')
+                    lines.take(MAX_LINES).forEach { line -> code(line, json, mono(12.0, UIFontWeightRegular)) }
+                    if (lines.size > MAX_LINES) text("\n… ${lines.size - MAX_LINES} more lines. Use Copy for the full message.\n", caption(), UIColor.secondaryLabelColor)
+                }
+            }
+        }
+    }
+
+    // endregion
+
     // region Helpers
 
     private inner class NavigationDelegate : NSObject(), UINavigationControllerDelegateProtocol {
@@ -725,8 +1095,15 @@ internal class NativeInspector(
             didShowViewController: UIViewController,
             animated: Boolean,
         ) {
-            // Back on the list: stop observing the detail record.
-            if (didShowViewController === calls.controller) detailJob?.cancel()
+            // Back on the list: stop observing the detail record and any open WebSocket screen.
+            if (didShowViewController === calls.controller) {
+                detailJob?.cancel()
+                socketScreen?.stop()
+                socketScreen = null
+                messageJob?.cancel()
+            }
+            // Back on a WebSocket from one of its messages.
+            if (didShowViewController === socketScreen?.controller) messageJob?.cancel()
         }
     }
 
@@ -811,7 +1188,7 @@ internal class NativeInspector(
         UIPasteboard.generalPasteboard.string = text
     }
 
-    private fun statusLabel(r: RecordSummary): String = when (r.callState) {
+    private fun statusLabel(r: RecordSummary): String = if (r.isWebSocket) socketStatus(r).uppercase() else when (r.callState) {
         CallState.Pending -> "…"
         CallState.Failed -> "ERR"
         CallState.Cancelled -> "CXL"
@@ -860,6 +1237,7 @@ internal class NativeInspector(
     companion object {
         private const val CELL = "kotlinspect.call"
         private const val LOG_CELL = "kotlinspect.log"
+        private const val MESSAGE_CELL = "kotlinspect.message"
         private const val PREVIEW_CHARS = 400
         private const val MAX_LINES = 3_000
         private val FLEXIBLE_SIZE = platform.UIKit.UIViewAutoresizingFlexibleWidth or platform.UIKit.UIViewAutoresizingFlexibleHeight

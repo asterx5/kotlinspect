@@ -49,6 +49,40 @@ final class SampleUITests: XCTestCase {
                       "the Alamofire call is listed")
     }
 
+    /// A WebSocket through KotlinspectWebSocket, against the echo server CI runs on the host.
+    func testWebSocketShowsInTheNativeInspector() {
+        app.terminate()
+        app.launchArguments = ["-kotlinspect-ws-url", "ws://127.0.0.1:8765/sample-ws"]
+        app.launch()
+        XCTAssertTrue(bubble.waitForExistence(timeout: 10), "bubble (\(diag))")
+        let button = app.buttons["WebSocket"]
+        for _ in 0..<6 where !button.isHittable { app.swipeUp() }
+        button.tap()
+        let status = app.staticTexts["status"]
+        let replied = NSPredicate(format: "label CONTAINS %@", "Hello from Swift")
+        expectation(for: replied, evaluatedWith: status)
+        waitForExpectations(timeout: 15)
+        sleep(1)
+
+        bubble.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["kotlinspect.inspector"].waitForExistence(timeout: 10), "inspector opened")
+        let row = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "/sample-ws")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "the WebSocket is listed")
+        snapshot("5 websocket in list")
+        row.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["kotlinspect.socket.messages"].waitForExistence(timeout: 10), "the WebSocket screen opened")
+        let echo = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "echo:Hello from Swift")).firstMatch
+        XCTAssertTrue(echo.waitForExistence(timeout: 10), "the echoed message is listed")
+        let summary = app.staticTexts["kotlinspect.socket.summary"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 5))
+        XCTAssertTrue(summary.label.contains("Closed 1000"), "closed with the app's code: \(summary.label)")
+        snapshot("6 websocket messages")
+        echo.tap()
+        let message = app.descendants(matching: .any)["kotlinspect.message"]
+        XCTAssertTrue(message.waitForExistence(timeout: 10), "the message screen opened")
+        snapshot("7 websocket message")
+    }
+
     func testHarExportWritesAFile() {
         XCTAssertTrue(bubble.waitForExistence(timeout: 10), "bubble (\(diag))")
         app.buttons["GET JSON"].tap()

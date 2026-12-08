@@ -213,6 +213,8 @@ public final class io/github/asterx5/kotlinspect/KotlinspectIngest {
 	public static final field INSTANCE Lio/github/asterx5/kotlinspect/KotlinspectIngest;
 	public final fun begin (Lio/github/asterx5/kotlinspect/CapturedRequest;Lio/github/asterx5/kotlinspect/CaptureSource;Ljava/lang/String;Ljava/lang/String;)Lio/github/asterx5/kotlinspect/CaptureHandle;
 	public static synthetic fun begin$default (Lio/github/asterx5/kotlinspect/KotlinspectIngest;Lio/github/asterx5/kotlinspect/CapturedRequest;Lio/github/asterx5/kotlinspect/CaptureSource;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/github/asterx5/kotlinspect/CaptureHandle;
+	public final fun beginWebSocket (Lio/github/asterx5/kotlinspect/CapturedRequest;Lio/github/asterx5/kotlinspect/CaptureSource;Ljava/lang/String;)Lio/github/asterx5/kotlinspect/WebSocketCaptureHandle;
+	public static synthetic fun beginWebSocket$default (Lio/github/asterx5/kotlinspect/KotlinspectIngest;Lio/github/asterx5/kotlinspect/CapturedRequest;Lio/github/asterx5/kotlinspect/CaptureSource;Ljava/lang/String;ILjava/lang/Object;)Lio/github/asterx5/kotlinspect/WebSocketCaptureHandle;
 	public final fun getMaxBodyBytes ()I
 	public final fun isEnabled ()Z
 }
@@ -355,6 +357,23 @@ public final class io/github/asterx5/kotlinspect/ToastOptions {
 	public final fun setFilter (Lio/github/asterx5/kotlinspect/ToastFilter;)V
 }
 
+public abstract interface class io/github/asterx5/kotlinspect/WebSocketCaptureHandle {
+	public abstract fun cancelled ()V
+	public abstract fun closed (Ljava/lang/Integer;Ljava/lang/String;)V
+	public abstract fun failed (Ljava/lang/String;Lio/github/asterx5/kotlinspect/CapturedResponse;)V
+	public abstract fun opened (Lio/github/asterx5/kotlinspect/CapturedResponse;)V
+	public abstract fun receivedBinary (J)V
+	public abstract fun receivedClose (ILjava/lang/String;)V
+	public abstract fun receivedText (Ljava/lang/String;)V
+	public abstract fun sentBinary (J)V
+	public abstract fun sentClose (ILjava/lang/String;)V
+	public abstract fun sentText (Ljava/lang/String;)V
+}
+
+public final class io/github/asterx5/kotlinspect/WebSocketCaptureHandle$DefaultImpls {
+	public static synthetic fun failed$default (Lio/github/asterx5/kotlinspect/WebSocketCaptureHandle;Ljava/lang/String;Lio/github/asterx5/kotlinspect/CapturedResponse;ILjava/lang/Object;)V
+}
+
 public final class io/github/asterx5/kotlinspect/okhttp/KotlinspectEventListenerFactory : okhttp3/EventListener$Factory {
 	public fun <init> ()V
 	public fun <init> (Lokhttp3/EventListener$Factory;)V
@@ -374,5 +393,18 @@ public final class io/github/asterx5/kotlinspect/okhttp/KotlinspectOkHttp {
 	public static final fun kotlinspect (Lokhttp3/OkHttpClient$Builder;Ljava/lang/String;)Lokhttp3/OkHttpClient$Builder;
 	public static synthetic fun kotlinspect$default (Lokhttp3/OkHttpClient$Builder;Ljava/lang/String;ILjava/lang/Object;)Lokhttp3/OkHttpClient$Builder;
 	public static final fun kotlinspectSession (Lokhttp3/Request$Builder;Ljava/lang/String;)Lokhttp3/Request$Builder;
+}
+
+public final class io/github/asterx5/kotlinspect/okhttp/KotlinspectOkHttpWebSockets {
+	public static final fun kotlinspectWebSockets (Lokhttp3/WebSocket$Factory;)Lokhttp3/WebSocket$Factory;
+	public static final fun kotlinspectWebSockets (Lokhttp3/WebSocket$Factory;Ljava/lang/String;)Lokhttp3/WebSocket$Factory;
+	public static synthetic fun kotlinspectWebSockets$default (Lokhttp3/WebSocket$Factory;Ljava/lang/String;ILjava/lang/Object;)Lokhttp3/WebSocket$Factory;
+}
+
+public final class io/github/asterx5/kotlinspect/okhttp/KotlinspectWebSocketFactory : okhttp3/WebSocket$Factory {
+	public fun <init> (Lokhttp3/WebSocket$Factory;)V
+	public fun <init> (Lokhttp3/WebSocket$Factory;Ljava/lang/String;)V
+	public synthetic fun <init> (Lokhttp3/WebSocket$Factory;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun newWebSocket (Lokhttp3/Request;Lokhttp3/WebSocketListener;)Lokhttp3/WebSocket;
 }
 

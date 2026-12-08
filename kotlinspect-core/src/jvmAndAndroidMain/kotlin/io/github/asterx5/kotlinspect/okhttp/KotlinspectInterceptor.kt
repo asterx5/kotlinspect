@@ -32,6 +32,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ```
  *
  * It is free when Kotlinspect is disabled (release builds): the request goes straight through.
+ * WebSocket handshakes appear as calls; open sockets through [kotlinspectWebSockets] to record
+ * their messages too.
  * Response bodies are read ahead with `peekBody`, up to the configured body limit, before the
  * app reads them, as other inspectors do; the app still receives the whole, untouched response.
  *
@@ -45,6 +47,8 @@ public class KotlinspectInterceptor @JvmOverloads constructor(
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         if (!KotlinspectIngest.isEnabled) return chain.proceed(request)
+        // A WebSocket opened through kotlinspectWebSockets(): that factory records it.
+        if (request.tag(KotlinspectWebSocketTag::class.java) != null) return chain.proceed(request)
         val handle = safely { begin(chain, request) } ?: return chain.proceed(request)
 
         val response = try {
@@ -66,8 +70,17 @@ public class KotlinspectInterceptor @JvmOverloads constructor(
                     httpVersion = response.protocol.toString(),
                 ),
             )
-            // Read ahead first: reading a small body to its end is itself a timing event.
-            val body = ResponseBodies.capture(response)
+            // Read ahead first: reading a small body to its end is itself a timing event. A
+            // protocol switch (WebSocket handshake) has no body to read; OkHttp 5 throws if asked.
+            // A body that can't be read must not leave the record unfinished.
+            val body = when {
+                response.code == SWITCHING_PROTOCOLS -> null
+                else -> try {
+                    ResponseBodies.capture(response)
+                } catch (e: Exception) {
+                    CapturedBody(NO_BYTES, -1, response.header("Content-Type"), "unreadable")
+                }
+            }
             val measured = OkHttpTimings.of(chain.call())
             val timings = measured?.snapshot() ?: CapturedTimings(
                 wait = (response.receivedResponseAtMillis - response.sentRequestAtMillis).takeIf { it >= 0 },
@@ -126,6 +139,8 @@ public class KotlinspectInterceptor @JvmOverloads constructor(
         val networkWarning = AtomicBoolean(false)
     }
 }
+
+private const val SWITCHING_PROTOCOLS = 101
 
 /** Adds [KotlinspectInterceptor] as an application interceptor. */
 @JvmOverloads

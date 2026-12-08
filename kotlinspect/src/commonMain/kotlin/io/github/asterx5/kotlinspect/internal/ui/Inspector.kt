@@ -59,7 +59,12 @@ import io.github.asterx5.kotlinspect.internal.HarTarget
 import io.github.asterx5.kotlinspect.internal.KotlinspectHost
 import io.github.asterx5.kotlinspect.internal.uimodel.KsPalette
 import io.github.asterx5.kotlinspect.internal.uimodel.StatusFilter
+import io.github.asterx5.kotlinspect.internal.uimodel.displayMethod
+import io.github.asterx5.kotlinspect.internal.uimodel.graphqlLabel
 import io.github.asterx5.kotlinspect.internal.uimodel.hasMixedSources
+import io.github.asterx5.kotlinspect.internal.uimodel.isWebSocket
+import io.github.asterx5.kotlinspect.internal.uimodel.messageCounts
+import io.github.asterx5.kotlinspect.internal.uimodel.socketStatus
 import io.github.asterx5.kotlinspect.internal.uimodel.sourceLabel
 import io.github.asterx5.kotlinspect.internal.uimodel.timingPhases
 import io.github.asterx5.kotlinspect.internal.uimodel.title
@@ -86,6 +91,8 @@ import kotlin.math.ln
 internal sealed interface InspectorRoute {
     data object Calls : InspectorRoute
     data class Detail(val recordId: String) : InspectorRoute
+    data class Socket(val recordId: String) : InspectorRoute
+    data class Message(val messageId: Long) : InspectorRoute
 }
 
 /** List state hoisted above navigation so it survives opening a call. */
@@ -109,7 +116,7 @@ internal class CallListState {
 @Composable
 internal fun InspectorApp(host: KotlinspectHost, initialSessionId: String? = null, onClose: () -> Unit) {
     KotlinspectTheme {
-        // A two-level back stack is all the inspector needs; a navigation library would raise the
+        // A small back stack is all the inspector needs; a navigation library would raise the
         // Compose and Kotlin versions every app using Kotlinspect has to be on.
         val backStack = remember { mutableStateListOf<InspectorRoute>(InspectorRoute.Calls) }
         val listState = remember { CallListState().apply { viewedSessionId = initialSessionId } }
@@ -136,7 +143,7 @@ internal fun InspectorApp(host: KotlinspectHost, initialSessionId: String? = nul
                         listState,
                         listScroll,
                         logScroll,
-                        onOpen = { backStack.add(InspectorRoute.Detail(it)) },
+                        onOpen = { r -> backStack.add(if (r.isWebSocket) InspectorRoute.Socket(r.id) else InspectorRoute.Detail(r.id)) },
                         onClose = onClose,
                         onCopied = { copied.value = "$it copied" },
                         onExport = { exportTarget.value = HarTarget.Session(it) },
@@ -147,6 +154,20 @@ internal fun InspectorApp(host: KotlinspectHost, initialSessionId: String? = nul
                         onBack = goBack,
                         onCopied = { copied.value = "$it copied" },
                         onExport = { exportTarget.value = HarTarget.Call(it) },
+                    )
+                    is InspectorRoute.Socket -> WebSocketScreen(
+                        host,
+                        route.recordId,
+                        onBack = goBack,
+                        onOpenMessage = { backStack.add(InspectorRoute.Message(it)) },
+                        onCopied = { copied.value = "$it copied" },
+                        onExport = { exportTarget.value = HarTarget.Call(it) },
+                    )
+                    is InspectorRoute.Message -> MessageScreen(
+                        host,
+                        route.messageId,
+                        onBack = goBack,
+                        onCopied = { copied.value = "$it copied" },
                     )
                 }
             }
@@ -181,7 +202,7 @@ private fun CallListScreen(
     state: CallListState,
     scroll: LazyListState,
     logScroll: LazyListState,
-    onOpen: (String) -> Unit,
+    onOpen: (RecordSummary) -> Unit,
     onClose: () -> Unit,
     onCopied: (String) -> Unit,
     onExport: (String) -> Unit,
@@ -199,9 +220,10 @@ private fun CallListScreen(
         filterRecords(records, state.query, state.status, state.method)
     }
     val statusCounts = remember(records) { StatusFilter.entries.associateWith { f -> records.count(f::matches) } }
-    val methodCounts = remember(records) { records.groupingBy { it.method.uppercase() }.eachCount() }
+    val methodCounts = remember(records) { records.groupingBy { it.displayMethod.uppercase() }.eachCount() }
     val methods = remember(methodCounts) { orderMethods(methodCounts.keys) }
-    val maxDuration = remember(records) { records.maxOfOrNull { it.durationMs ?: 0 } ?: 0 }
+    // A WebSocket's lifetime would dwarf every call's bar.
+    val maxDuration = remember(records) { records.filter { !it.isWebSocket }.maxOfOrNull { it.durationMs ?: 0 } ?: 0 }
     val showSource = remember(records) { hasMixedSources(records) }
     val logCount by remember(sessionId) { sessionId?.let { host.logCount(it) } ?: flowOf(0) }.collectAsState(0)
 
@@ -271,8 +293,12 @@ private fun CallListScreen(
                 EmptyState(if (records.isEmpty()) "Waiting for traffic" else "Nothing matches", if (records.isEmpty()) "Calls made through KotlinspectPlugin appear here as they happen." else "Try another filter or search.")
             } else {
                 LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(bottom = 32.dp)) {
-                    items(filtered, key = { it.id }, contentType = { "call" }) { record ->
-                        CallRow(record, maxDuration, showSource) { onOpen(record.id) }
+                    items(filtered, key = { it.id }, contentType = { if (it.isWebSocket) "socket" else "call" }) { record ->
+                        if (record.isWebSocket) {
+                            SocketRow(record, showSource) { onOpen(record) }
+                        } else {
+                            CallRow(record, maxDuration, showSource) { onOpen(record) }
+                        }
                     }
                 }
             }
@@ -295,7 +321,7 @@ private fun filterTint(f: StatusFilter, c: KsColors): Color = when (f) {
 private fun StatsStrip(records: List<RecordSummary>, modifier: Modifier) {
     val c = Ks.colors
     val stats = remember(records) {
-        val done = records.mapNotNull { it.durationMs }
+        val done = records.filter { !it.isWebSocket }.mapNotNull { it.durationMs }
         listOf(
             "Calls" to records.size.toString(),
             "Errors" to records.count { it.isError }.toString(),
@@ -315,7 +341,7 @@ private fun StatsStrip(records: List<RecordSummary>, modifier: Modifier) {
 }
 
 @Composable
-private fun EmptyState(title: String, hint: String) {
+internal fun EmptyState(title: String, hint: String) {
     Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         KsText("◌", Ks.type.hero, color = Ks.colors.textFaint)
         Spacer(Modifier.height(12.dp))
@@ -329,7 +355,8 @@ private fun EmptyState(title: String, hint: String) {
 private fun CallRow(record: RecordSummary, maxDuration: Long, showSource: Boolean, onClick: () -> Unit) {
     val c = Ks.colors
     val state = record.callState
-    val color = c.statusColor(state, record.statusCode)
+    // A GraphQL response with errors is an error whatever its HTTP status.
+    val color = if ((record.graphqlErrors ?: 0) > 0) c.error else c.statusColor(state, record.statusCode)
     val named = record.operationName?.isNotBlank() == true
     val subtitle = remember(record.host, record.path, named, record.startedAt, record.responseBodySize) {
         // With an operation name as the title, the path moves to the second line.
@@ -346,6 +373,10 @@ private fun CallRow(record: RecordSummary, maxDuration: Long, showSource: Boolea
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (showSource) {
                         Tag(sourceLabel(record.source), c.textMuted)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    record.graphqlType?.let {
+                        Tag(if ((record.graphqlErrors ?: 0) > 0) "GraphQL · errors" else "GraphQL", if ((record.graphqlErrors ?: 0) > 0) c.error else c.codeLiteral)
                         Spacer(Modifier.width(6.dp))
                     }
                     KsText(subtitle, Ks.type.caption, maxLines = 1)
@@ -368,6 +399,51 @@ private fun CallRow(record: RecordSummary, maxDuration: Long, showSource: Boolea
         else (ln(1.0 + duration) / ln(1.0 + maxDuration)).toFloat().coerceIn(0.02f, 1f)
         Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(c.surfaceAlt)) {
             Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(color.copy(alpha = 0.8f)))
+        }
+    }
+    Hairline(Modifier.padding(start = 16.dp))
+}
+
+/** A WebSocket in the list: live or how it ended, and its message counts instead of a size. */
+@Composable
+private fun SocketRow(record: RecordSummary, showSource: Boolean, onClick: () -> Unit) {
+    val c = Ks.colors
+    val state = record.callState
+    val color = c.socketColor(state, record.closeCode)
+    val subtitle = remember(record.host, record.startedAt, record.lastActivityAt) {
+        listOfNotNull(record.host, formatTime(record.lastActivityAt ?: record.startedAt)).joinToString("  ·  ")
+    }
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 11.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            MethodBadge(record.displayMethod)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                KsText(record.title, Ks.type.mono, maxLines = 1)
+                Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (showSource) {
+                        Tag(sourceLabel(record.source), c.textMuted)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    KsText(subtitle, Ks.type.caption, maxLines = 1)
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (state == CallState.Pending) {
+                        Dot(color, 7.dp)
+                        Spacer(Modifier.width(5.dp))
+                    }
+                    KsText(socketStatus(record).uppercase(), Ks.type.monoStrong, color = color, maxLines = 1)
+                }
+                KsText(messageCounts(record.messagesSent, record.messagesReceived), Ks.type.caption, maxLines = 1)
+            }
+        }
+        Spacer(Modifier.height(9.dp))
+        // Same height as a call's duration bar; full while the connection is open.
+        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(c.surfaceAlt)) {
+            if (state == CallState.Pending) Box(Modifier.fillMaxWidth().fillMaxHeight().background(color.copy(alpha = 0.5f)))
         }
     }
     Hairline(Modifier.padding(start = 16.dp))
@@ -593,6 +669,16 @@ private fun Hero(r: RecordEntity) {
             Spacer(Modifier.height(8.dp))
             KsText(it, Ks.type.title, maxLines = 2)
         }
+        graphqlLabel(r.graphqlType)?.let { label ->
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Tag(label, c.codeLiteral)
+                r.graphqlErrors?.let { n ->
+                    Spacer(Modifier.width(6.dp))
+                    Tag(if (n == 1) "1 error" else "$n errors", c.error)
+                }
+            }
+        }
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.Bottom) {
             KsText(
@@ -603,7 +689,7 @@ private fun Hero(r: RecordEntity) {
                     CallState.Complete -> r.statusCode?.toString() ?: "—"
                 },
                 Ks.type.hero,
-                color = color,
+                color = if ((r.graphqlErrors ?: 0) > 0) c.error else color,
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f).padding(bottom = 4.dp)) {
@@ -635,7 +721,7 @@ private fun Hero(r: RecordEntity) {
 }
 
 @Composable
-private fun UrlBlock(r: RecordEntity, copy: (String, String) -> Unit) {
+internal fun UrlBlock(r: RecordEntity, copy: (String, String) -> Unit) {
     val c = Ks.colors
     val styled = remember(r.url, c) {
         val url = runCatching { Url(r.url) }.getOrNull()
@@ -703,12 +789,16 @@ private fun Facts(r: RecordEntity) {
             "Request" to formatBytes(r.requestBodySize),
             "Response" to formatBytes(r.responseBodySize),
             "Endpoint" to (r.endpointKey ?: "—"),
-        ) + listOfNotNull(r.serverIpAddress?.let { "Server" to it }),
+        ) + listOfNotNull(
+            r.serverIpAddress?.let { "Server" to it },
+            graphqlLabel(r.graphqlType)?.let { "GraphQL" to it.removePrefix("GraphQL ") },
+            r.graphqlErrors?.let { "GraphQL errors" to it.toString() },
+        ),
     )
 }
 
 @Composable
-private fun KeyValueTable(pairs: List<Pair<String, String>>, stacked: Boolean = false) {
+internal fun KeyValueTable(pairs: List<Pair<String, String>>, stacked: Boolean = false) {
     val c = Ks.colors
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.surface)) {
         pairs.forEachIndexed { i, (k, v) ->
@@ -733,7 +823,7 @@ private fun KeyValueTable(pairs: List<Pair<String, String>>, stacked: Boolean = 
 
 /** Pretty/raw choice and the highlighted lines for one body, computed off the main thread. */
 @Stable
-private class BodyState(val body: String?) {
+internal class BodyState(val body: String?) {
     var pretty: Boolean by mutableStateOf(true)
     var prettyText: String? by mutableStateOf(null)
     var highlighted: HighlightedBody? by mutableStateOf(null)
@@ -741,7 +831,7 @@ private class BodyState(val body: String?) {
 }
 
 @Composable
-private fun rememberBody(body: String?, active: Boolean): BodyState {
+internal fun rememberBody(body: String?, active: Boolean): BodyState {
     val c = Ks.colors
     val state = remember(body) { BodyState(body) }
     LaunchedEffect(state, active, state.pretty, c) {
@@ -805,7 +895,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.exchange(
 }
 
 @Composable
-private fun CodeEdge(top: Boolean, text: String? = null) {
+internal fun CodeEdge(top: Boolean, text: String? = null) {
     val c = Ks.colors
     val shape = if (top) RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp) else RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
     Box(Modifier.fillMaxWidth().clip(shape).background(c.codeBg).padding(horizontal = 12.dp, vertical = 5.dp)) {
@@ -814,7 +904,7 @@ private fun CodeEdge(top: Boolean, text: String? = null) {
 }
 
 @Composable
-private fun CodeLine(number: Int, gutter: Int, line: AnnotatedString) {
+internal fun CodeLine(number: Int, gutter: Int, line: AnnotatedString) {
     val c = Ks.colors
     Row(Modifier.fillMaxWidth().background(c.codeBg).padding(end = 12.dp)) {
         KsText(number.toString().padStart(gutter), Ks.type.monoSmall, color = c.textFaint, modifier = Modifier.padding(start = 10.dp, end = 10.dp))
