@@ -559,7 +559,12 @@ verified on the GitHub-login Central account.
 
 Suggested order:
 
-0. **Release `vnext` (November 2026, after the Maven Central file limit resets):** check the
+0. **1.0.0-beta13 (December 2026)** is the device-test beta of `vnext`: version set, `main`
+   updated, `release-ios.yml` run for the Swift package (prereleases skip the device gate and may
+   ship without the Alamofire adapter; they are GitHub prereleases, never "Latest"). Maven Central
+   is the owner's call (one of the month's two uploads). If the owner's device tests pass, 1.0.0
+   follows the full steps below.
+   **Release `vnext` (November 2026, after the Maven Central file limit resets):** check the
    Swift sample on a real iPhone, open an exported HAR in Chrome DevTools, try the desktop save
    dialog; replace `1.0.0-SNAPSHOT` (`gradle.properties`, `libs.versions.toml`) and the changelog's
    "Unreleased" heading with the version; merge `vnext` into `main`;

@@ -18,7 +18,7 @@
 > Kotlog.d("Auth", "Token refreshed")
 > ```
 
-Latest: **1.0.0-beta12**. See the [changelog](CHANGELOG.md).
+Latest: **1.0.0-beta13**. See the [changelog](CHANGELOG.md).
 
 A network inspector for Kotlin Multiplatform apps that use Ktor (and OkHttp or Retrofit on Android and desktop). Add one dependency and every HTTP call shows up in a floating bubble, a toast, and a full inspector screen on **Android, iOS and Desktop**. It is off in release builds by default.
 
@@ -69,7 +69,7 @@ dependencyResolutionManagement {
 kotlin {
     sourceSets {
         commonMain.dependencies {
-            implementation("io.github.asterx5:kotlinspect:1.0.0-beta12")
+            implementation("io.github.asterx5:kotlinspect:1.0.0-beta13")
         }
     }
 }
@@ -321,6 +321,9 @@ the same version as the Maven artifacts, product **Kotlinspect**. Apps using Ala
 add `https://github.com/asterx5/kotlinspect-alamofire`, the **same version**, product
 **KotlinspectAlamofire**. The adapter is a package of its own so that apps using only Kotlinspect
 never download Alamofire.
+For a beta (such as `1.0.0-beta13`) choose the dependency rule **Exact Version**: Swift Package
+Manager's "Up to Next Major" never picks a prerelease. Betas may ship without the Alamofire
+adapter; its repository then has no tag for that version.
 
 **Zero setup in Debug builds.** Nothing to call: the package starts itself when the app has
 finished launching, and records `URLSession.shared` and every session built from `.default` or
@@ -422,14 +425,14 @@ kotlin {
     listOf(iosArm64(), iosSimulatorArm64()).forEach {
         it.binaries.framework {
             baseName = "Shared"
-            export("io.github.asterx5:kotlinspect-core:1.0.0-beta12")
-            export("io.github.asterx5:kotlog:1.0.0-beta12")   // Kotlog from Swift
+            export("io.github.asterx5:kotlinspect-core:1.0.0-beta13")
+            export("io.github.asterx5:kotlog:1.0.0-beta13")   // Kotlog from Swift
         }
     }
     sourceSets {
         commonMain.dependencies {
-            api("io.github.asterx5:kotlinspect-core:1.0.0-beta12")
-            api("io.github.asterx5:kotlog:1.0.0-beta12")
+            api("io.github.asterx5:kotlinspect-core:1.0.0-beta13")
+            api("io.github.asterx5:kotlog:1.0.0-beta13")
         }
     }
 }

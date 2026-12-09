@@ -2,7 +2,7 @@
 
 All versions are on Maven Central as `io.github.asterx5:kotlinspect:<version>`.
 
-## Unreleased
+## 1.0.0-beta13
 
 > **Breaking change in the release after 1.0.0-beta12: `KtLog` is now `Kotlog`.**
 > The logging API was renamed to match the Kotlog feature name. Functions and

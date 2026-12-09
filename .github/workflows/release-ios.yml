@@ -11,6 +11,10 @@
 # The adapter's repository must exist, and the secret ALAMOFIRE_REPO_TOKEN must hold a token that
 # can push to it (a fine-grained token with Contents: read and write on that repository only).
 # Publish the same tag to Maven Central afterwards, so everything stays in lockstep.
+#
+# Prereleases (a version with a hyphen, e.g. 1.0.0-beta13) exist to be tested on devices, so they
+# skip the device gate, become a GitHub prerelease (never "Latest"), and publish the Alamofire
+# adapter only when ALAMOFIRE_REPO_TOKEN is set. Final versions require both.
 name: Release iOS
 
 on:
@@ -30,6 +34,7 @@ permissions:
 
 env:
   ALAMOFIRE_REPO: ${{ github.repository_owner }}/kotlinspect-alamofire
+  PRERELEASE: ${{ contains(inputs.version, '-') }}
 
 jobs:
   release:
@@ -37,22 +42,32 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Device test gate
-        if: ${{ inputs.confirm_device_tested != true }}
+        if: ${{ inputs.confirm_device_tested != true && !contains(inputs.version, '-') }}
         run: |
           echo "::error::Check the Swift sample on a real iPhone first, then run again with confirm_device_tested."
           exit 1
 
       # Checked before anything is tagged, so a missing token can't leave a half-done release.
       - name: Adapter repository access
+        id: adapter
         env:
           TOKEN: ${{ secrets.ALAMOFIRE_REPO_TOKEN }}
         run: |
+          if ! [[ "${{ inputs.version }}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::Version must look like 1.2.3 or 1.2.3-beta4, without the v"; exit 1
+          fi
+          if [ -z "$TOKEN" ] && [ "$PRERELEASE" = "true" ]; then
+            echo "::warning::No ALAMOFIRE_REPO_TOKEN: this prerelease ships without the Alamofire adapter."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ -z "$TOKEN" ]; then echo "::error::Add the ALAMOFIRE_REPO_TOKEN secret (push access to $ALAMOFIRE_REPO)."; exit 1; fi
           git ls-remote "https://x-access-token:$TOKEN@github.com/$ALAMOFIRE_REPO.git" > /dev/null \
             || { echo "::error::Cannot reach $ALAMOFIRE_REPO with ALAMOFIRE_REPO_TOKEN (create the repository first)."; exit 1; }
           if git ls-remote --tags "https://x-access-token:$TOKEN@github.com/$ALAMOFIRE_REPO.git" | grep -q "refs/tags/v${{ inputs.version }}$"; then
             echo "::error::$ALAMOFIRE_REPO already has tag v${{ inputs.version }}"; exit 1
           fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
         with:
@@ -108,7 +123,11 @@ jobs:
             echo "implementation(\"io.github.asterx5:kotlog:$VERSION\")              // Kotlog only, for modules that just log"
             echo '```'
             echo
-            echo "**Swift (pure iOS apps):** Xcode > File > Add Package Dependencies > \`https://github.com/${{ github.repository }}\`, version $VERSION. Alamofire or Moya apps also add \`https://github.com/$ALAMOFIRE_REPO\`, the same version."
+            if [ "${{ steps.adapter.outputs.publish }}" = "true" ]; then
+              echo "**Swift (pure iOS apps):** Xcode > File > Add Package Dependencies > \`https://github.com/${{ github.repository }}\`, version $VERSION. Alamofire or Moya apps also add \`https://github.com/$ALAMOFIRE_REPO\`, the same version."
+            else
+              echo "**Swift (pure iOS apps):** Xcode > File > Add Package Dependencies > \`https://github.com/${{ github.repository }}\`, rule **Exact Version** $VERSION. This prerelease has no Alamofire adapter."
+            fi
             echo
             echo "**For AI agents:** download \`kotlinspect-skill.zip\` below and unzip it into your agent's skills folder (for Claude Code: \`~/.claude/skills/\`)."
           } >> notes.md
@@ -122,9 +141,11 @@ jobs:
           files: |
             kotlinspect-skill.zip
             ${{ env.ZIP }}
-          make_latest: true
+          prerelease: ${{ env.PRERELEASE == 'true' }}
+          make_latest: ${{ env.PRERELEASE == 'true' && 'false' || 'true' }}
 
       - name: Publish the Alamofire adapter
+        if: steps.adapter.outputs.publish == 'true'
         env:
           TOKEN: ${{ secrets.ALAMOFIRE_REPO_TOKEN }}
         run: |
@@ -160,6 +181,7 @@ jobs:
           echo 'import Kotlinspect' > Sources/Smoke/Smoke.swift
           xcodebuild build -scheme Smoke -destination "generic/platform=iOS Simulator" -clonedSourcePackagesDirPath packages
           if ls packages/checkouts | grep -qi alamofire; then echo "::error::A Kotlinspect-only app fetched Alamofire"; exit 1; fi
+          if [ "${{ steps.adapter.outputs.publish }}" != "true" ]; then exit 0; fi
 
           mkdir -p /tmp/smoke-af/Sources/SmokeAF && cd /tmp/smoke-af
           cat > Package.swift <<EOF
