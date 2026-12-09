@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.webp">
+    <img src="docs/images/logo-light.webp" alt="Kotlinspect" width="280">
+  </picture>
+</p>
+
 # Kotlinspect
 
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.asterx5/kotlinspect?label=Maven%20Central&include_prereleases)](https://central.sonatype.com/artifact/io.github.asterx5/kotlinspect)
@@ -313,17 +320,13 @@ Kotlinspect.configure { bubble { automatic = false } }
 ## iOS (Swift)
 
 Pure iOS apps, with no Kotlin at all, get Kotlinspect as a **Swift package**: automatic URLSession
-capture, an optional Alamofire adapter, and the same native inspector, bubble and toast. Under the
+capture (Alamofire and Moya included), and the same native inspector, bubble and toast. Under the
 hood it is the same engine KMP apps use (sessions, retention, redaction, HAR export), prebuilt.
 
 **Install:** Xcode > File > Add Package Dependencies > `https://github.com/asterx5/kotlinspect`,
-the same version as the Maven artifacts, product **Kotlinspect**. Apps using Alamofire or Moya also
-add `https://github.com/asterx5/kotlinspect-alamofire`, the **same version**, product
-**KotlinspectAlamofire**. The adapter is a package of its own so that apps using only Kotlinspect
-never download Alamofire.
-For a beta (such as `1.0.0-beta13`) choose the dependency rule **Exact Version**: Swift Package
-Manager's "Up to Next Major" never picks a prerelease. Betas may ship without the Alamofire
-adapter; its repository then has no tag for that version.
+the same version as the Maven artifacts, product **Kotlinspect**. That is the only package, also
+for apps using Alamofire or Moya. For a beta (such as `1.0.0-beta13`) choose the dependency rule
+**Exact Version**: Swift Package Manager's "Up to Next Major" never picks a prerelease.
 
 **Zero setup in Debug builds.** Nothing to call: the package starts itself when the app has
 finished launching, and records `URLSession.shared` and every session built from `.default` or
@@ -347,17 +350,8 @@ struct MyApp: App {
 If the bubble doesn't appear with no code at all (for example when your linker settings strip
 unused code), that one `Kotlinspect.start()` line is all that's needed.
 
-**Alamofire and Moya** (package `kotlinspect-alamofire`):
-
-```swift
-import KotlinspectAlamofire
-
-let session = KotlinspectAlamofire.session()              // your configuration, interceptor and monitors can be passed in
-let provider = MoyaProvider<API>(session: KotlinspectAlamofire.session())
-```
-
-Each call is recorded once, with Alamofire's own view of it. (Adding only
-`KotlinspectAlamofire.eventMonitor` to an existing session also works.)
+**Alamofire and Moya:** nothing to add. Alamofire's `Session`, and so Moya's providers, build
+their URLSession from `.default`, so the automatic capture records their calls like any other.
 
 **WebSocket tasks:** URLSession's WebSocket tasks can't be captured automatically, so open them
 through `KotlinspectWebSocket`, which records every message and forwards everything to the task:
@@ -401,8 +395,7 @@ recorded.
 **Limitations of the automatic capture:** requests are re-issued on Kotlinspect's own session,
 which doesn't inherit your session's configuration (custom URLCache, cookie storage, timeouts,
 `waitsForConnectivity`). Certificate pinning done in your session delegate is forwarded through the
-authentication challenge; if a pinned host misbehaves, add it to `excludedHosts` or use the
-Alamofire adapter, which observes without re-issuing. Not captured automatically: WebSocket tasks
+authentication challenge; if a pinned host misbehaves, add it to `excludedHosts`. Not captured automatically: WebSocket tasks
 (use `KotlinspectWebSocket`), background sessions, stream tasks, `file:` and `data:` URLs, and
 sessions whose configuration was built without `.default` or `.ephemeral`.
 
@@ -583,8 +576,10 @@ Use `enabled = false` as a master switch in any build.
 - `kotlinspect/`: the Compose UI on top of core.
 - `kotlog/`: the `Kotlog` logging API, with no dependencies.
 - `Package.swift`, `swift/`: the Swift package for pure iOS apps (`Kotlinspect`).
-  `swift/KotlinspectAlamofire/` is the Alamofire adapter's package, published to
-  `asterx5/kotlinspect-alamofire` by the release workflow; change it here, not there.
+  `swift/KotlinspectAlamofire/` is an optional Alamofire adapter package, not published for now
+  (Alamofire is captured automatically). The release workflow copies it to
+  `asterx5/kotlinspect-alamofire` only when that repository and the `ALAMOFIRE_REPO_TOKEN` secret
+  exist; change it here, not there.
 - `samples/swift-ios/`: the SwiftUI sample for the Swift package (XcodeGen project).
 - `shared/`, `androidApp/`, `desktopApp/`, `iosApp/`: a sample app with a playground and a Postman-style request builder. It consumes the library from Maven Local, the same way other apps do.
 - `webApp/`: the web sample (JS and Wasm), where Kotlinspect is a no-op (`./gradlew :webApp:wasmJsBrowserDevelopmentRun`).

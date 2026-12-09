@@ -1,6 +1,6 @@
 ---
 name: kotlinspect
-description: Add the Kotlinspect network inspector (io.github.asterx5:kotlinspect) to a Kotlin Multiplatform, Android, iOS or desktop project that uses the Ktor HTTP client, so every request shows up in an in-app bubble, toasts and an inspector screen in debug builds, and to add Kotlog (Kotlog) logging that shows in the same inspector. Use this whenever the user wants to inspect, debug, log or see network calls / HTTP traffic / API requests in a KMP or Ktor app, wants logging with tags/layers/levels in a KMP app (Kotlog, Kotlog), mentions Kotlinspect, Chucker-like or Pulse-like tools for KMP, a network bubble or overlay, or asks to "see what my app is calling", even if they don't name the library.
+description: Add the Kotlinspect network inspector (io.github.asterx5:kotlinspect) to a Kotlin Multiplatform, Android, iOS or desktop project that uses the Ktor HTTP client (or OkHttp/Retrofit), or to a pure iOS Swift app (SwiftUI or UIKit, URLSession, Alamofire or Moya) through its Swift package, so every request shows up in an in-app bubble, toasts and an inspector screen in debug builds, and to add Kotlog (Kotlog) logging that shows in the same inspector. Use this whenever the user wants to inspect, debug, log or see network calls / HTTP traffic / API requests / WebSocket messages in a KMP, Ktor, Android or iOS app (including a Swift-only iPhone app), wants logging with tags/layers/levels in a KMP app (Kotlog, Kotlog), mentions Kotlinspect, Chucker-like or Pulse-like tools for KMP, a network bubble or overlay, or asks to "see what my app is calling", even if they don't name the library.
 ---
 
 # Adding Kotlinspect
@@ -9,6 +9,17 @@ Kotlinspect is a Ktor client plugin plus UI. It records every call made through 
 it is installed in, stores them in a private database, and shows a draggable bubble, a toast per
 call, and an inspector (search, filters, headers, pretty JSON, copy as cURL). It is off in release
 builds by default, so it is safe to leave in production code.
+
+**iOS at a glance.** There are three iOS setups; pick by what the project is:
+
+- **Pure iOS app, no Kotlin** (an `.xcodeproj` with Swift code, no Gradle): the Swift package.
+  Read `references/swift-package.md` and skip everything below about Gradle.
+- **KMP app whose iOS UI is Compose Multiplatform** (`ComposeUIViewController`): the normal
+  Gradle steps below; the bubble appears by itself.
+- **KMP app whose iOS UI is SwiftUI or UIKit:** the Gradle steps with `kotlinspect-core`, then
+  `references/ios-native.md` for the framework export and the Swift side.
+
+Never add the Swift package to a KMP app: it would run a second Kotlin runtime.
 
 Before changing anything, look at the project so the setup fits it. The steps below are short;
 most of the work is choosing the right artifact and putting the dependency in the right module.

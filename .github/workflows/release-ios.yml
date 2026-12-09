@@ -8,13 +8,15 @@
 #      pointing it at Kotlinspect <version>, and tags it v<version> there too,
 #   5. checks that scratch apps can resolve and build both tagged packages, else marks the release
 #      as a draft.
-# The adapter's repository must exist, and the secret ALAMOFIRE_REPO_TOKEN must hold a token that
-# can push to it (a fine-grained token with Contents: read and write on that repository only).
+# Steps 4 and the adapter half of 5 run only if the adapter's repository exists and the secret
+# ALAMOFIRE_REPO_TOKEN holds a token that can push to it (a fine-grained token with Contents: read
+# and write on that repository only).
 # Publish the same tag to Maven Central afterwards, so everything stays in lockstep.
 #
 # Prereleases (a version with a hyphen, e.g. 1.0.0-beta13) exist to be tested on devices, so they
-# skip the device gate, become a GitHub prerelease (never "Latest"), and publish the Alamofire
-# adapter only when ALAMOFIRE_REPO_TOKEN is set. Final versions require both.
+# skip the device gate and become a GitHub prerelease (never "Latest").
+# The Alamofire adapter is optional (Alamofire is captured automatically): without the secret
+# ALAMOFIRE_REPO_TOKEN the release ships without it, for any version.
 name: Release iOS
 
 on:
@@ -56,12 +58,11 @@ jobs:
           if ! [[ "${{ inputs.version }}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
             echo "::error::Version must look like 1.2.3 or 1.2.3-beta4, without the v"; exit 1
           fi
-          if [ -z "$TOKEN" ] && [ "$PRERELEASE" = "true" ]; then
-            echo "::warning::No ALAMOFIRE_REPO_TOKEN: this prerelease ships without the Alamofire adapter."
+          if [ -z "$TOKEN" ]; then
+            echo "::notice::No ALAMOFIRE_REPO_TOKEN: this release ships without the Alamofire adapter."
             echo "publish=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ -z "$TOKEN" ]; then echo "::error::Add the ALAMOFIRE_REPO_TOKEN secret (push access to $ALAMOFIRE_REPO)."; exit 1; fi
           git ls-remote "https://x-access-token:$TOKEN@github.com/$ALAMOFIRE_REPO.git" > /dev/null \
             || { echo "::error::Cannot reach $ALAMOFIRE_REPO with ALAMOFIRE_REPO_TOKEN (create the repository first)."; exit 1; }
           if git ls-remote --tags "https://x-access-token:$TOKEN@github.com/$ALAMOFIRE_REPO.git" | grep -q "refs/tags/v${{ inputs.version }}$"; then
@@ -129,7 +130,8 @@ jobs:
             if [ "${{ steps.adapter.outputs.publish }}" = "true" ]; then
               echo "**Swift (pure iOS apps):** Xcode > File > Add Package Dependencies > \`https://github.com/${{ github.repository }}\`, version $VERSION. Alamofire or Moya apps also add \`https://github.com/$ALAMOFIRE_REPO\`, the same version."
             else
-              echo "**Swift (pure iOS apps):** Xcode > File > Add Package Dependencies > \`https://github.com/${{ github.repository }}\`, rule **Exact Version** $VERSION. This prerelease has no Alamofire adapter."
+              if [ "$PRERELEASE" = "true" ]; then RULE="rule **Exact Version** $VERSION"; else RULE="version $VERSION"; fi
+              echo "**Swift (pure iOS apps):** Xcode > File > Add Package Dependencies > \`https://github.com/${{ github.repository }}\`, $RULE, product **Kotlinspect**. Alamofire and Moya apps need nothing else: their calls are captured automatically."
             fi
             echo
             echo "**For AI agents:** download \`kotlinspect-skill.zip\` below and unzip it into your agent's skills folder (for Claude Code: \`~/.claude/skills/\`)."

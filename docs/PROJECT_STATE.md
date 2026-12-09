@@ -568,9 +568,9 @@ Suggested order:
    Swift sample on a real iPhone, open an exported HAR in Chrome DevTools, try the desktop save
    dialog; replace `1.0.0-SNAPSHOT` (`gradle.properties`, `libs.versions.toml`) and the changelog's
    "Unreleased" heading with the version; merge `vnext` into `main`;
-   create the empty public repository `asterx5/kotlinspect-alamofire` and add the repository
-   secret `ALAMOFIRE_REPO_TOKEN` (a fine-grained token with Contents read and write on that
-   repository only); run `release-ios.yml` (it tags both repositories, so do not push tags by
+   (owner decision 2026-12-09: the Alamofire adapter stays in the repository but is not published;
+   Alamofire and Moya are captured automatically. Publishing it later only needs the empty public
+   repository `asterx5/kotlinspect-alamofire` and the secret `ALAMOFIRE_REPO_TOKEN`); run `release-ios.yml` (it tags both repositories, so do not push tags by
    hand); publish to Maven Central.
 1. **Verify on iPhone** what the owner's Compose app does not exercise: a SwiftUI/UIKit app on `kotlinspect-core`, the Swift package, `Kotlog` from Swift, and a pass through the native screens.
 2. **iOS for older Kotlin:** done for 2.2 (`vnext`). Kotlin 2.1 on iOS would need the library built
