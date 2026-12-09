@@ -87,7 +87,9 @@ jobs:
           ./gradlew :kotlinspect-core:assembleKotlinspectCoreReleaseXCFramework --console=plain
           cd kotlinspect-core/build/XCFrameworks/release
           ditto -c -k --keepParent KotlinspectCore.xcframework KotlinspectCore.xcframework.zip
-          echo "ZIP=$PWD/KotlinspectCore.xcframework.zip" >> "$GITHUB_ENV"
+          # Not named ZIP: Info-ZIP reads $ZIP as default options, so the skill archive's zip
+          # command would add its files to this one and change its checksum.
+          echo "XCFRAMEWORK_ZIP=$PWD/KotlinspectCore.xcframework.zip" >> "$GITHUB_ENV"
 
       - name: Point Package.swift at the release and commit
         run: |
@@ -97,7 +99,8 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           if git rev-parse "$TAG" >/dev/null 2>&1; then echo "::error::Tag $TAG already exists"; exit 1; fi
-          CHECKSUM=$(swift package compute-checksum "$ZIP")
+          CHECKSUM=$(swift package compute-checksum "$XCFRAMEWORK_ZIP")
+          echo "CHECKSUM=$CHECKSUM" >> "$GITHUB_ENV"
           URL="https://github.com/${{ github.repository }}/releases/download/$TAG/KotlinspectCore.xcframework.zip"
           sed -i '' -E "s#url: \"[^\"]*\", // kotlinspect:url#url: \"$URL\", // kotlinspect:url#" Package.swift
           sed -i '' -E "s#checksum: \"[^\"]*\" // kotlinspect:checksum#checksum: \"$CHECKSUM\" // kotlinspect:checksum#" Package.swift
@@ -132,6 +135,10 @@ jobs:
             echo "**For AI agents:** download \`kotlinspect-skill.zip\` below and unzip it into your agent's skills folder (for Claude Code: \`~/.claude/skills/\`)."
           } >> notes.md
           (cd skills && zip -r ../kotlinspect-skill.zip kotlinspect)
+          test -s kotlinspect-skill.zip
+          # The zip attached to the release must be the one Package.swift's checksum describes.
+          NOW=$(swift package compute-checksum "$XCFRAMEWORK_ZIP")
+          if [ "$NOW" != "$CHECKSUM" ]; then echo "::error::The XCFramework zip changed after its checksum was taken ($CHECKSUM, now $NOW)"; exit 1; fi
 
       - uses: softprops/action-gh-release@v2
         with:
@@ -140,7 +147,7 @@ jobs:
           body_path: notes.md
           files: |
             kotlinspect-skill.zip
-            ${{ env.ZIP }}
+            ${{ env.XCFRAMEWORK_ZIP }}
           prerelease: ${{ env.PRERELEASE == 'true' }}
           make_latest: ${{ env.PRERELEASE == 'true' && 'false' || 'true' }}
 
