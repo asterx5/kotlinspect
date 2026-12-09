@@ -16,8 +16,8 @@ let coreTarget: Target = localXCFramework.map {
     .binaryTarget(name: "KotlinspectCore", path: $0)
 } ?? .binaryTarget(
     name: "KotlinspectCore",
-    url: "https://github.com/asterx5/kotlinspect/releases/download/v0.0.0/KotlinspectCore.xcframework.zip", // kotlinspect:url
-    checksum: "0000000000000000000000000000000000000000000000000000000000000000" // kotlinspect:checksum
+    url: "https://github.com/asterx5/kotlinspect/releases/download/v1.0.0-beta13/KotlinspectCore.xcframework.zip", // kotlinspect:url
+    checksum: "bebd0df527caeea36168217d281a65b145a76ea58d45aeeb12c93e80e1947ffa" // kotlinspect:checksum
 )
 
 let package = Package(
